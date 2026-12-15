@@ -58,7 +58,7 @@ export default async (req) => {
           }
           const idioma = t.idioma === "en" ? "en" : "es", enlace = enlaceBaja(para, base);
           try {
-            if (propio) await enviar({ para, asunto: propio.asunto, texto: propio.texto, html: propio.html, responderA: propio.responderA, remitenteNombre: t.remitenteNombre, adjuntos }, transporte);
+            if (propio) await enviar({ para, copia: propio.copia || undefined, asunto: propio.asunto, texto: propio.texto, html: propio.html, responderA: propio.responderA, remitenteNombre: t.remitenteNombre, adjuntos }, transporte);
             else await enviar({ para, asunto: t.asunto, texto: t.texto + PIE[idioma](enlace), remitenteNombre: t.remitenteNombre, responderA: t.responderA,
                            html: t.html ? t.html + PIE_HTML[idioma](enlace) : undefined, adjuntos,
                            cabeceras: { "List-Unsubscribe": `<${enlaceBajaDirecto(para, base)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } },
