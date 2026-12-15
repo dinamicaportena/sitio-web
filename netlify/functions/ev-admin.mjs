@@ -155,11 +155,12 @@ export default async (req, context) => {
       if (c.publicar !== undefined) nueva.publicar = Boolean(c.publicar);
       if (c.nota !== undefined) nueva.nota = texto(c.nota, 500);
       const ahora = new Date().toISOString();
-      // Decisión sobre la beca (solo inscripciones que la pidieron): "" sin decidir · "otorgada" · "rechazada".
+      // Decisión sobre la beca (inscripciones que la pidieron o de estudiantes): "" sin decidir · "otorgada" · "rechazada".
       // Queda en el historial de ediciones; la confirmación del estudiante (becaConfirmacion) llega por su enlace personal.
       if (c.becaEstado !== undefined) {
         if (!["", "otorgada", "rechazada"].includes(c.becaEstado)) return error("Estado de beca no válido.");
-        if (actual.beca !== "si") return error("Esta inscripción no solicitó beca.");
+        // También se puede otorgar a un estudiante que no la pidió (decisión de la organización)
+        if (actual.beca !== "si" && !["doctorado", "magister", "pregrado"].includes(actual.nivel)) return error("Solo se puede otorgar beca a estudiantes.");
         if ((actual.becaEstado || "") !== c.becaEstado) {
           nueva.becaEstado = c.becaEstado;
           nueva.ediciones = [...(actual.ediciones || []), { por: p.email, fecha: ahora, cambios: { becaEstado: { antes: actual.becaEstado || "", despues: c.becaEstado } } }].slice(-30);

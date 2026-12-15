@@ -507,7 +507,7 @@
             i.observaciones ? el("span", { className: "sub", textContent: "Obs.: " + i.observaciones }) : null,
             i.beca === "si" ? el("span", { className: "sub" }, el("span", { className: "chip alerta", textContent: "Solicita beca" }),
               document.createTextNode(` Patrocina: ${i.patrocinador?.nombre || "—"}${i.patrocinador?.email ? " (" + i.patrocinador.email + ")" : ""}`)) : null,
-            i.beca === "si" ? controlBeca(i) : null,
+            i.beca === "si" || i.becaEstado || ["doctorado", "magister", "pregrado"].includes(i.nivel) ? controlBeca(i) : null,
             i.aporte ? el("span", { className: "sub", textContent: "Inscripción voluntaria: " + ({ si: "sí, apoyará", no: "en esta ocasión no", info: "pidió más información" }[i.aporte] || i.aporte) }) : null,
             pendientesDe(i).length ? el("span", { className: "sub" }, ...pendientesDe(i).map((x) => el("span", { className: "chip alerta", style: "margin-right:4px", textContent: x === "resumen" ? "Falta título o resumen" : "Inscripción voluntaria: sin respuesta" })),
               i.completada ? document.createTextNode(` (completó datos el ${DP.fechaLarga(i.completada)})`) : null) : null,
