@@ -42,6 +42,12 @@ export function texto(valor, max) {
   return String(valor).replace(/\r\n/g, "\n").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "").trim().slice(0, max);
 }
 export const fechaValida = (f) => /^\d{4}-\d{2}-\d{2}$/.test(f) && !Number.isNaN(Date.parse(f + "T00:00:00Z"));
+// Institución declarada en una inscripción: se rechaza un RUT chileno (con o sin puntos, con guion y dígito verificador
+// 0-9 o K, p. ej. 14051513-2 o 14.051.513-2; el autocompletado del navegador suele poner ahí el RUT del perfil) o un
+// valor sin letras. La misma regla se aplica en el navegador (assets/evento.js).
+export const RUT_CHILENO = /^\s*\d{1,3}(?:\.?\d{3}){1,2}\s*-\s*[\dkK]\s*$/;
+export const institucionValida = (s) => { const x = String(s || "").trim(); return Boolean(x) && !RUT_CHILENO.test(x) && /\p{L}/u.test(x); };
+export const MSG_INSTITUCION = { es: "Indica el nombre de tu institución (no tu RUT).", en: "Please enter the name of your institution (not an ID number)." };
 export const emailValido = (e) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(e);
 
 // Fecha legible, igual que en el panel: «viernes 9 de octubre de 2026 · 12:30 hrs»

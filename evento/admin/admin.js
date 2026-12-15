@@ -438,6 +438,12 @@
     vista = "correos"; dibujar();
   }
   let filtroEstado = "todas", filtroTexto = "";
+  const editando = new Set();          // inscripciones con el formulario «Editar» abierto
+  const CAMPOS_EDIT = { nombre: "nombre", institucion: "institución", pais: "país", nivel: "situación académica", tipoPresentacion: "charla/póster", tituloCharla: "título", resumen: "resumen", observaciones: "observaciones" };
+  const valorEdit = (k, v) => { const t = k === "nivel" ? NIVELES[v] || v : k === "tipoPresentacion" ? TIPO_PRES_LABEL[v] || "no" : String(v ?? ""); return t.length > 60 ? t.slice(0, 60) + "…" : t; };
+  const fechaHora = (iso) => { try { return new Date(iso).toLocaleString("es-CL", { timeZone: "America/Santiago", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }); } catch (e) { return iso; } };
+  // Misma regla que el formulario público y el servidor: la institución no puede ser un RUT ni un valor sin letras
+  const institucionValida = (s) => { const x = String(s || "").trim(); return Boolean(x) && !/^\s*\d{1,3}(?:\.?\d{3}){1,2}\s*-\s*[\dkK]\s*$/.test(x) && /\p{L}/u.test(x); };
   function vInscripciones() {
     const v = el("div"), cuenta = (e) => inscripciones.filter((i) => i.estado === e).length;
     const resumen = el("div", { className: "resumen-insc" });
@@ -469,6 +475,7 @@
         if (i.estado !== "aprobada") acc.append(b("Aprobar", "peq", () => cambiar(i, { estado: "aprobada" })));
         if (i.estado !== "rechazada") acc.append(b("Rechazar", "sec peq", () => cambiar(i, { estado: "rechazada" })));
         if (i.estado !== "pendiente") acc.append(b("A pendiente", "sec peq", () => cambiar(i, { estado: "pendiente" })));
+        acc.append(b(editando.has(i.id) ? "Cerrar edición" : "Editar", "sec peq", () => { if (editando.has(i.id)) editando.delete(i.id); else editando.add(i.id); pintarFilas(); }));
         acc.append(b("Eliminar", "peligro", async () => { if (!confirm(`¿Eliminar la inscripción de ${i.nombre}? Esta acción no se puede deshacer.`)) return; try { await DP.api(API + "/inscripciones/" + i.id, { method: "DELETE" }); inscripciones = inscripciones.filter((x) => x !== i); actualizarPendientes(); dibujar(); } catch (e) { aviso("aviso-panel", "error", e.message); } }));
         const pub = el("input", { type: "checkbox", checked: Boolean(i.publicar), title: "Aparece en la lista pública (si está aprobada)" }); pub.onchange = () => cambiar(i, { publicar: pub.checked });
         tb.append(el("tr", {},
@@ -485,13 +492,45 @@
             pendientesDe(i).length ? el("span", { className: "sub" }, ...pendientesDe(i).map((x) => el("span", { className: "chip alerta", style: "margin-right:4px", textContent: x === "resumen" ? "Falta título o resumen" : "Inscripción voluntaria: sin respuesta" })),
               i.completada ? document.createTextNode(` (completó datos el ${DP.fechaLarga(i.completada)})`) : null) : null,
             i.suscribir ? el("span", { className: "sub", textContent: "Pidió recibir las novedades de Dinámica Porteña" + (i.suscripcion ? ` (${i.suscripcion})` : " (se suscribe al aprobar la inscripción)") }) : null,
-            i.anterior ? el("span", { className: "sub", textContent: `Reenviada por la persona; versión anterior: ${i.anterior.nombre} (${i.anterior.institucion}, ${i.anterior.pais}), ${i.anterior.estado}${i.anterior.publicar ? ", publicable" : ""}.` }) : null),
+            i.anterior ? el("span", { className: "sub", textContent: `Reenviada por la persona; versión anterior: ${i.anterior.nombre} (${i.anterior.institucion}, ${i.anterior.pais}), ${i.anterior.estado}${i.anterior.publicar ? ", publicable" : ""}.` }) : null,
+            ...(i.ediciones || []).slice(-3).map((e) => el("span", { className: "sub", textContent: `Editada por ${e.por} el ${fechaHora(e.fecha)}: ` +
+              Object.entries(e.cambios || {}).map(([k, c]) => `${CAMPOS_EDIT[k] || k} «${valorEdit(k, c.antes)}» → «${valorEdit(k, c.despues)}»`).join("; ") + "." }))),
           el("td", {}, el("span", { className: "chip " + (i.estado === "aprobada" ? "ok" : i.estado === "rechazada" ? "no" : "alerta"), textContent: i.estado }), el("label", { className: "sub" }, pub, document.createTextNode(" pública"))),
           el("td", {}, acc)));
+        if (editando.has(i.id)) tb.append(el("tr", { className: "fila-edicion" }, el("td", { colSpan: 5 }, formEdicion(i))));
       });
     }
+    // Corrección de los datos de una inscripción (queda registrado quién y cuándo editó, con el valor anterior)
+    function formEdicion(i) {
+      const f = { nombre: i.nombre || "", institucion: i.institucion || "", pais: i.pais || "", nivel: i.nivel || "otro", tipoPresentacion: i.tipoPresentacion || "",
+        tituloCharla: i.tituloCharla || "", resumen: i.resumen || "", observaciones: i.observaciones || "" };
+      const caja = el("div", { className: "bloque edicion-insc" }), av = el("div");
+      const guardarEd = async (ev) => {
+        const boton = ev.currentTarget; av.replaceChildren();
+        const fallo = (m) => av.replaceChildren(el("div", { className: "aviso error", textContent: m }));
+        if (!f.nombre.trim() || !f.pais.trim()) return fallo("Complete nombre y país.");
+        if (!institucionValida(f.institucion)) return fallo("Indica el nombre de la institución (no un RUT).");
+        boton.disabled = true;
+        try {
+          const nueva = await DP.api(API + "/inscripciones/" + i.id, { method: "PATCH", body: { datos: f } });
+          Object.keys(i).forEach((k) => { if (!(k in nueva)) delete i[k]; }); Object.assign(i, nueva);
+          editando.delete(i.id); actualizarPendientes(); dibujar(); aviso("aviso-panel", "ok", `Inscripción de ${i.nombre} actualizada.`);
+        } catch (e) { boton.disabled = false; if (e.estado === 401) return sesionVencida(); fallo(e.message); }
+      };
+      caja.append(el("h3", { textContent: "Editar inscripción" }),
+        el("p", { className: "nota-ayuda", textContent: `Correo: ${i.email || "—"} (no se puede cambiar). El cambio queda registrado con su nombre y la fecha.` }),
+        el("div", { className: "fila2" }, campo("Nombre completo", f, "nombre", { max: 120 }), campo("Institución", f, "institucion", { max: 160 })),
+        el("div", { className: "fila2" }, campo("País", f, "pais", { max: 80 }), seleccion("Situación académica", f, "nivel", Object.entries(NIVELES))),
+        seleccion("¿Charla o póster?", f, "tipoPresentacion", [["", "No"], ["charla", "Charla"], ["poster", "Póster"]]),
+        campo("Título", f, "tituloCharla", { max: 250 }), campo("Resumen", f, "resumen", { area: true, max: 3000 }),
+        campo("Observaciones", f, "observaciones", { area: true, max: 600 }), av,
+        el("div", { className: "acciones-seccion" },
+          el("button", { type: "button", className: "boton peq", textContent: "Guardar cambios", onclick: guardarEd }),
+          el("button", { type: "button", className: "boton sec peq", textContent: "Cancelar", onclick: () => { editando.delete(i.id); pintarFilas(); } })));
+      return caja;
+    }
     const csv = () => {
-      const cols = ["nombre", "email", "institucion", "pais", "nivel", "tipoPresentacion", "tituloCharla", "resumen", "observaciones", "beca", "patrocinador", "patrocinadorEmail", "aporte", "publicar", "estado", "creada"];
+      const cols = ["nombre", "email", "institucion", "pais", "nivel", "tipoPresentacion", "tituloCharla", "resumen", "observaciones", "beca", "patrocinador", "patrocinadorEmail", "aporte", "publicar", "estado", "creada", "editada", "editadaPor"];
       const esc = (x) => '"' + String(x ?? "").replace(/"/g, '""') + '"';
       const valor = (i, c) => c === "patrocinador" ? i.patrocinador?.nombre : c === "patrocinadorEmail" ? i.patrocinador?.email : i[c];
       descargar(`inscripciones-${SLUG}.csv`, "﻿" + [cols.join(","), ...inscripciones.map((i) => cols.map((c) => esc(valor(i, c))).join(","))].join("\n"), "text/csv");

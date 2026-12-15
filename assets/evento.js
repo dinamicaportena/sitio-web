@@ -22,6 +22,7 @@
     okPrueba: "Test registration saved (marked «prueba» in the panel; delete it before opening registration). The confirmation email has been sent.",
     errGeneral: "The registration could not be sent. Please try again or write to the organizers.",
     errCampos: "Please complete name, institution, country and a valid email, and accept the data policy.",
+    errInst: "Please enter the name of your institution (not an ID number).",
     errPatro: "To apply for a grant, please give the name and email of the professor supporting your application.",
     fImp: "Key dates", fInsc: "Registration", fRes: "Title and abstract of talks and posters", fBecaPost: "Grant applications", fBecaRes: "Grant results",
     fHasta: (x) => `until ${x}`, fPorConf: "to be confirmed", becaCerrada: "The deadline to apply for grants has passed.",
@@ -51,6 +52,7 @@
     okPrueba: "Inscripción de prueba registrada (marcada «prueba» en el panel; bórrala antes de abrir la inscripción). Se envió el correo de confirmación.",
     errGeneral: "No se pudo enviar la inscripción. Intente nuevamente o escriba a la organización.",
     errCampos: "Complete nombre, institución, país y un correo válido, y acepte el uso de los datos.",
+    errInst: "Indica el nombre de tu institución (no tu RUT).",
     errPatro: "Para solicitar beca, indica el nombre y el correo del profesor o profesora que patrocina tu solicitud.",
     fImp: "Fechas importantes", fInsc: "Inscripción", fRes: "Título y resumen de charlas y pósteres", fBecaPost: "Postulación a becas", fBecaRes: "Resultados de becas",
     fHasta: (x) => `hasta el ${x}`, fPorConf: "por confirmar", becaCerrada: "El plazo para postular a becas ya terminó.",
@@ -555,6 +557,9 @@
   }
 
   // ---------- formulario de inscripción ----------
+  // Institución: no puede ser un RUT chileno (14051513-2, 14.051.513-2, …) ni un valor sin letras (misma regla que el servidor)
+  const RUT_CHILENO = /^\s*\d{1,3}(?:\.?\d{3}){1,2}\s*-\s*[\dkK]\s*$/;
+  const institucionValida = (s) => { const x = String(s || "").trim(); return Boolean(x) && !RUT_CHILENO.test(x) && /\p{L}/u.test(x); };
   function formulario() {
     const f = $("form-insc"); if (!f) return;
     const tipoPres = $("i-tipo"), campoT = $("i-titulo-campo"), campoR = $("i-resumen-campo"), aviso = $("insc-aviso"), boton = $("i-enviar");
@@ -571,6 +576,8 @@
       if (conBeca) Object.assign(cuerpo, { beca: d.beca || "no", patrocinador: (d.patrocinador || "").trim(), patrocinadorEmail: (d.patrocinadorEmail || "").trim() });
       if (conAporte) cuerpo.aporte = d.aporte || "";
       if (!cuerpo.nombre || !cuerpo.institucion || !cuerpo.pais || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cuerpo.email) || !cuerpo.privacidad) return msg("error", T.errCampos);
+      const inst = $("i-inst"); inst.removeAttribute("aria-invalid");
+      if (!institucionValida(cuerpo.institucion)) { inst.setAttribute("aria-invalid", "true"); inst.focus(); return msg("error", T.errInst); }
       if (conAporte && !cuerpo.aporte) return msg("error", T.errAporte);
       if (conBeca && cuerpo.beca === "si" && (!cuerpo.patrocinador || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cuerpo.patrocinadorEmail))) return msg("error", T.errPatro);
       boton.disabled = true; const antes = boton.textContent; boton.textContent = T.enviando;
