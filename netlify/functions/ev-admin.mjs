@@ -2,11 +2,13 @@
 //   GET/PUT  /api/evadmin/:slug/contenido        contenido del evento (cualquier administrador)
 //   PUT      /api/evadmin/:slug/estado           { estado?: "publicado"|"borrador", enSitio?: boolean } (responsable o central)
 //   GET/POST /api/evadmin/:slug/inscripciones    lista / alta manual (ignora plazo y estado)
-//   PATCH/DELETE /api/evadmin/:slug/inscripciones/:id
+//   PATCH/DELETE /api/evadmin/:slug/inscripciones/:id   PATCH: estado, publicar, nota y/o corrección de datos
+//                                                (nombre, institucion, pais, nivel, tipoPresentacion, tituloCharla, resumen, observaciones),
+//                                                que queda en el historial «ediciones» (quién, cuándo, antes → después)
 //   GET/POST /api/evadmin/:slug/mensajes        correos a los inscritos o a los comités (responsable o central) o a la lista de Dinámica Porteña
 //                                                (queda por aprobar por un administrador central); { prueba: true } lo envía solo a quien escribe
 //   GET/POST/DELETE /api/evadmin/:slug/admins    lista / invitar { email, reenviar? } / quitar { email } (invitar y quitar: responsable o central)
-import { json, error, leerJSON, texto, emailValido, sha256, tokenAleatorio } from "../lib/comun.mjs";
+import { json, error, leerJSON, texto, emailValido, sha256, tokenAleatorio, institucionValida, MSG_INSTITUCION } from "../lib/comun.mjs";
 import { leerRegistro, registroStore, contenidoStore, inscStore, permiso, puedeAdministrar, validarContenido, validarSlug, correo, invitarAdmin, filaComite, guardarArchivoEvento, origenPublico } from "../lib/ev.mjs";
 import { limpiarMensaje, crearMensaje, enviarPrueba, listarMensajes, resumenMensaje, conteoInscritos, conteoComites, suscribirDesdeEvento } from "../lib/mensajes.mjs";
 import { correosActivos } from "../lib/suscriptores.mjs";
@@ -122,6 +124,7 @@ export default async (req, context) => {
       const c = await leerJSON(req); if (!c) return error("Solicitud no válida.");
       const nombre = texto(c.nombre, 120), institucion = texto(c.institucion, 160), pais = texto(c.pais, 80), email = texto(c.email, 160).toLowerCase();
       if (!nombre || !institucion || !pais) return error("Complete nombre, institución y país.");
+      if (!institucionValida(institucion)) return error(MSG_INSTITUCION.es);
       if (email && !emailValido(email)) return error("El correo electrónico no es válido.");
       const nuevoId = email ? sha256(email).slice(0, 24) : tokenAleatorio(12);
       if (await s.get(`${slug}/${nuevoId}`, { type: "json" })) return error("Ya existe una inscripción con ese correo.", 409);
@@ -149,7 +152,25 @@ export default async (req, context) => {
       }
       if (c.publicar !== undefined) nueva.publicar = Boolean(c.publicar);
       if (c.nota !== undefined) nueva.nota = texto(c.nota, 500);
-      nueva.revisadaPor = p.email; nueva.revisada = new Date().toISOString();
+      const ahora = new Date().toISOString();
+      if (c.estado !== undefined || c.publicar !== undefined || c.nota !== undefined) { nueva.revisadaPor = p.email; nueva.revisada = ahora; }
+      // Corrección de datos de la inscripción por un administrador del evento (o central): se guarda quién, cuándo y qué cambió
+      if (c.datos && typeof c.datos === "object") {
+        const d = c.datos, cambios = {};
+        const fijar = (k, v) => { if ((actual[k] ?? "") !== v) { cambios[k] = { antes: actual[k] ?? "", despues: v }; nueva[k] = v; } };
+        if (d.nombre !== undefined) { const v = texto(d.nombre, 120); if (!v) return error("El nombre no puede quedar vacío."); fijar("nombre", v); }
+        if (d.institucion !== undefined) { const v = texto(d.institucion, 160); if (!institucionValida(v)) return error(MSG_INSTITUCION.es); fijar("institucion", v); }
+        if (d.pais !== undefined) { const v = texto(d.pais, 80); if (!v) return error("El país no puede quedar vacío."); fijar("pais", v); }
+        if (d.nivel !== undefined) { if (!NIVELES.includes(d.nivel)) return error("Situación académica no válida."); fijar("nivel", d.nivel); }
+        if (d.tipoPresentacion !== undefined) { const v = TIPOS_PRES.includes(d.tipoPresentacion) ? d.tipoPresentacion : ""; fijar("tipoPresentacion", v); nueva.charla = Boolean(v); }
+        if (d.tituloCharla !== undefined) fijar("tituloCharla", texto(d.tituloCharla, 250));
+        if (d.resumen !== undefined) fijar("resumen", texto(d.resumen, 3000));
+        if (d.observaciones !== undefined) fijar("observaciones", texto(d.observaciones, 600));
+        if (Object.keys(cambios).length) {
+          nueva.ediciones = [...(actual.ediciones || []), { por: p.email, fecha: ahora, cambios }].slice(-30);
+          nueva.editadaPor = p.email; nueva.editada = ahora;
+        }
+      }
       await s.setJSON(`${slug}/${id}`, nueva); return json(nueva);
     }
     if (req.method === "DELETE") { await s.delete(`${slug}/${id}`); return json({ ok: true }); }

@@ -109,3 +109,6 @@
 .logos-recursos .sin-logo{height:70px;display:flex;align-items:center;justify-content:center;border:1px dashed var(--borde);border-radius:4px;color:var(--texto-suave);font-size:13px}
 .logos-recursos figcaption{font-size:12.5px;color:var(--texto-suave);margin-top:4px}
 .acceso-ficha{display:inline-flex;align-items:center;gap:6px}
+/* Formulario «Editar» de una inscripción (fila bajo la inscripción) */
+.tabla-insc tr.fila-edicion > td{background:#f6f8fa}
+.edicion-insc{margin:4px 0}

@@ -4,7 +4,7 @@
 //   GET/POST /api/evento/:slug/completar?c=<id.firma>   enlace personal (enviado por correo) para completar después el título y
 //                                        resumen de la charla o póster y la respuesta sobre la inscripción voluntaria
 // Un evento en borrador solo lo ve (vista previa) quien tiene permiso sobre él.
-import { json, error, leerJSON, texto, emailValido, sha256 } from "../lib/comun.mjs";
+import { json, error, leerJSON, texto, emailValido, sha256, institucionValida, MSG_INSTITUCION } from "../lib/comun.mjs";
 import { enviarConfirmacion } from "../lib/confirmacion-inscripcion.mjs";
 import { leerRegistro, permiso, contenidoStore, inscStore, validarSlug, leerCodigoCompletar, pendientesInscripcion, NIVELES_APORTE } from "../lib/ev.mjs";
 
@@ -69,6 +69,7 @@ export default async (req, context) => {
     if (!prueba && insc.fechaLimite && hoyChile() > insc.fechaLimite) return error("El plazo de inscripción ha terminado.", 403);
     const nombre = texto(c.nombre, 120), institucion = texto(c.institucion, 160), pais = texto(c.pais, 80), email = texto(c.email, 160).toLowerCase();
     if (!nombre || !institucion || !pais) return error("Complete nombre, institución y país.");
+    if (!institucionValida(institucion)) return error(MSG_INSTITUCION[c.idioma === "en" ? "en" : "es"]);
     if (!emailValido(email)) return error("Ingrese un correo electrónico válido.");
     if (!c.privacidad) return error("Debe aceptar el tratamiento de sus datos para inscribirse.");
     const id = sha256(email).slice(0, 24), s = inscStore(), previa = await s.get(`${slug}/${id}`, { type: "json" }), ahora = new Date().toISOString();
