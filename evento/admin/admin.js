@@ -429,7 +429,8 @@
     if (i.tipoPresentacion && (!String(i.tituloCharla || "").trim() || !String(i.resumen || "").trim())) p.push("resumen");
     if (ins.aporte === true && ["investigador", "postdoc"].includes(i.nivel) && !i.aporte) p.push("aporte");
     return p; };
-  const enGrupo = (i, g) => !g || (g === "aporta" ? i.aporte === "si" : g === "beca" ? i.beca === "si" : pendientesDe(i).includes(g));
+  const enGrupo = (i, g) => !g || (g === "aporta" ? i.aporte === "si" : g === "beca" ? i.beca === "si"
+    : g === "becaOtorgada" ? i.becaEstado === "otorgada" : g === "becaSinConfirmar" ? i.becaEstado === "otorgada" && !i.becaConfirmacion : pendientesDe(i).includes(g));
   // Prepara un recordatorio en la pestaña Correos (inscritos de un grupo, con plantilla y enlace personal {enlace})
   function irARecordatorio(grupo) {
     const p = plantillaRecordatorio(grupo, borrador.idioma === "en");
@@ -439,8 +440,9 @@
   }
   let filtroEstado = "todas", filtroTexto = "";
   const editando = new Set();          // inscripciones con el formulario «Editar» abierto
-  const CAMPOS_EDIT = { nombre: "nombre", institucion: "institución", pais: "país", nivel: "situación académica", tipoPresentacion: "charla/póster", tituloCharla: "título", resumen: "resumen", observaciones: "observaciones" };
-  const valorEdit = (k, v) => { const t = k === "nivel" ? NIVELES[v] || v : k === "tipoPresentacion" ? TIPO_PRES_LABEL[v] || "no" : String(v ?? ""); return t.length > 60 ? t.slice(0, 60) + "…" : t; };
+  const CAMPOS_EDIT = { nombre: "nombre", institucion: "institución", pais: "país", nivel: "situación académica", tipoPresentacion: "charla/póster", tituloCharla: "título", resumen: "resumen", observaciones: "observaciones", becaEstado: "beca" };
+  const BECA_ESTADO = { "": "sin decidir", otorgada: "otorgada", rechazada: "no otorgada" };
+  const valorEdit = (k, v) => { if (k === "becaEstado") return BECA_ESTADO[v] || v; const t = k === "nivel" ? NIVELES[v] || v : k === "tipoPresentacion" ? TIPO_PRES_LABEL[v] || "no" : String(v ?? ""); return t.length > 60 ? t.slice(0, 60) + "…" : t; };
   const fechaHora = (iso) => { try { return new Date(iso).toLocaleString("es-CL", { timeZone: "America/Santiago", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }); } catch (e) { return iso; } };
   // Misma regla que el formulario público y el servidor: la institución no puede ser un RUT ni un valor sin letras
   const institucionValida = (s) => { const x = String(s || "").trim(); return Boolean(x) && !/^\s*\d{1,3}(?:\.?\d{3}){1,2}\s*-\s*[\dkK]\s*$/.test(x) && /\p{L}/u.test(x); };
@@ -449,6 +451,8 @@
     const resumen = el("div", { className: "resumen-insc" });
     [["Total", inscripciones.length], ["Pendientes", cuenta("pendiente")], ["Aprobadas", cuenta("aprobada")], ["Rechazadas", cuenta("rechazada")], ["Con charla/póster", inscripciones.filter((i) => i.charla).length],
      ...(inscripciones.some((i) => i.beca) ? [["Solicitan beca", inscripciones.filter((i) => i.beca === "si").length]] : []),
+     ...(inscripciones.some((i) => i.becaEstado === "otorgada") ? [["Becas otorgadas", inscripciones.filter((i) => i.becaEstado === "otorgada").length],
+       ["Becas confirmadas", inscripciones.filter((i) => i.becaEstado === "otorgada" && i.becaConfirmacion === "si").length]] : []),
      ...(inscripciones.some((i) => i.aporte) ? [["Apoyarían con inscripción", inscripciones.filter((i) => i.aporte === "si").length]] : []),
      ["Con datos pendientes", inscripciones.filter((i) => i.estado !== "rechazada" && pendientesDe(i).length).length]]
       .forEach(([l, n]) => resumen.append(el("div", { className: "stat" }, el("div", { className: "n", textContent: n }), el("div", { className: "l", textContent: l }))));
@@ -460,14 +464,29 @@
       el("div", { className: "acciones-seccion", style: "margin-top:8px" },
         nRes ? el("button", { type: "button", className: "boton peq", textContent: "Escribir recordatorio: título y resumen", onclick: () => irARecordatorio("resumen") }) : null,
         nApo ? el("button", { type: "button", className: "boton sec peq", textContent: "Escribir recordatorio: inscripción voluntaria", onclick: () => irARecordatorio("aporte") }) : null)) : null;
-    const sel = el("select", {}, ...[["todas", "Todas"], ["pendiente", "Pendientes"], ["aprobada", "Aprobadas"], ["rechazada", "Rechazadas"], ["datos", "Con datos pendientes"]].map(([x, t]) => el("option", { value: x, textContent: t })));
+    const sel = el("select", {}, ...[["todas", "Todas"], ["pendiente", "Pendientes"], ["aprobada", "Aprobadas"], ["rechazada", "Rechazadas"], ["datos", "Con datos pendientes"], ["becaSol", "Solicitan beca"], ["becaOtorgada", "Becas otorgadas"],
+      ["becaConf", "Becas confirmadas"], ["becaPorConf", "Becas por confirmar"], ["becaNo", "Becados que no asistirán"]].map(([x, t]) => el("option", { value: x, textContent: t })));
     sel.value = filtroEstado; sel.onchange = () => { filtroEstado = sel.value; dibujar(); };
     const q = el("input", { type: "search", placeholder: "Buscar por nombre, institución o país", value: filtroTexto }); q.oninput = () => { filtroTexto = q.value; pintarFilas(); };
+    const enFiltroBeca = (i, f) => f === "becaSol" ? i.beca === "si" : f === "becaOtorgada" ? i.becaEstado === "otorgada"
+      : f === "becaConf" ? i.becaEstado === "otorgada" && i.becaConfirmacion === "si" : f === "becaPorConf" ? i.becaEstado === "otorgada" && !i.becaConfirmacion
+      : f === "becaNo" ? i.becaEstado === "otorgada" && i.becaConfirmacion === "no" : false;
     const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
     const tb = el("tbody");
+    // Decisión sobre la beca (sin decidir / otorgada / no otorgada) y, si fue otorgada, la respuesta del estudiante
+    // por su enlace personal ({enlace} en los correos)
+    function controlBeca(i) {
+      const s = el("select", { className: "sel-beca", title: "Decisión sobre la beca" }, ...Object.entries(BECA_ESTADO).map(([v, t]) => el("option", { value: v, textContent: "Beca: " + t })));
+      s.value = i.becaEstado || ""; s.onchange = () => cambiar(i, { becaEstado: s.value });
+      const conf = i.becaEstado !== "otorgada" ? null
+        : i.becaConfirmacion === "si" ? el("span", { className: "chip ok", textContent: `Confirmada (${DP.fechaLarga(i.becaConfirmadaEn)})` })
+        : i.becaConfirmacion === "no" ? el("span", { className: "chip no", textContent: `No asistirá (${DP.fechaLarga(i.becaConfirmadaEn)})` })
+        : el("span", { className: "chip alerta", textContent: "Por confirmar" });
+      return el("span", { className: "sub fila-beca" }, s, conf ? document.createTextNode(" ") : null, conf);
+    }
     function pintarFilas() {
       tb.replaceChildren();
-      const lista = inscripciones.filter((i) => (filtroEstado === "todas" || i.estado === filtroEstado || (filtroEstado === "datos" && i.estado !== "rechazada" && pendientesDe(i).length)) && norm([i.nombre, i.institucion, i.pais, i.email].join(" ")).includes(norm(filtroTexto)));
+      const lista = inscripciones.filter((i) => (filtroEstado === "todas" || i.estado === filtroEstado || (filtroEstado === "datos" && i.estado !== "rechazada" && pendientesDe(i).length) || enFiltroBeca(i, filtroEstado)) && norm([i.nombre, i.institucion, i.pais, i.email].join(" ")).includes(norm(filtroTexto)));
       if (!lista.length) tb.append(el("tr", {}, el("td", { colSpan: 5, className: "vacio", textContent: inscripciones.length ? "Ninguna inscripción coincide con el filtro." : "Aún no hay inscripciones." })));
       lista.forEach((i) => {
         const b = (t, c, fn) => el("button", { type: "button", className: "boton " + c, textContent: t, onclick: fn });
@@ -488,6 +507,7 @@
             i.observaciones ? el("span", { className: "sub", textContent: "Obs.: " + i.observaciones }) : null,
             i.beca === "si" ? el("span", { className: "sub" }, el("span", { className: "chip alerta", textContent: "Solicita beca" }),
               document.createTextNode(` Patrocina: ${i.patrocinador?.nombre || "—"}${i.patrocinador?.email ? " (" + i.patrocinador.email + ")" : ""}`)) : null,
+            i.beca === "si" ? controlBeca(i) : null,
             i.aporte ? el("span", { className: "sub", textContent: "Inscripción voluntaria: " + ({ si: "sí, apoyará", no: "en esta ocasión no", info: "pidió más información" }[i.aporte] || i.aporte) }) : null,
             pendientesDe(i).length ? el("span", { className: "sub" }, ...pendientesDe(i).map((x) => el("span", { className: "chip alerta", style: "margin-right:4px", textContent: x === "resumen" ? "Falta título o resumen" : "Inscripción voluntaria: sin respuesta" })),
               i.completada ? document.createTextNode(` (completó datos el ${DP.fechaLarga(i.completada)})`) : null) : null,
@@ -530,7 +550,7 @@
       return caja;
     }
     const csv = () => {
-      const cols = ["nombre", "email", "institucion", "pais", "nivel", "tipoPresentacion", "tituloCharla", "resumen", "observaciones", "beca", "patrocinador", "patrocinadorEmail", "aporte", "publicar", "estado", "creada", "editada", "editadaPor"];
+      const cols = ["nombre", "email", "institucion", "pais", "nivel", "tipoPresentacion", "tituloCharla", "resumen", "observaciones", "beca", "patrocinador", "patrocinadorEmail", "aporte", "becaEstado", "becaConfirmacion", "becaConfirmadaEn", "publicar", "estado", "creada", "editada", "editadaPor"];
       const esc = (x) => '"' + String(x ?? "").replace(/"/g, '""') + '"';
       const valor = (i, c) => c === "patrocinador" ? i.patrocinador?.nombre : c === "patrocinadorEmail" ? i.patrocinador?.email : i[c];
       descargar(`inscripciones-${SLUG}.csv`, "﻿" + [cols.join(","), ...inscripciones.map((i) => cols.map((c) => esc(valor(i, c))).join(","))].join("\n"), "text/csv");
@@ -719,7 +739,7 @@
       return el("label", { className: "casilla" }, c, el("span", { textContent: `${t} (${n[k] || 0})` }));
     }));
     const grupo = el("select", {}, ...[["", "Todas las inscripciones de esos estados"], ["resumen", "Solo con título o resumen pendiente"], ["aporte", "Solo sin respuesta sobre la inscripción voluntaria (inscripciones antiguas)"],
-      ["aporta", "Solo quienes apoyarán con la inscripción voluntaria"], ["beca", "Solo estudiantes que solicitan beca"], ["seleccion", "Elegir personas…"]].map(([x, t]) => el("option", { value: x, textContent: t })));
+      ["aporta", "Solo quienes apoyarán con la inscripción voluntaria"], ["beca", "Solo estudiantes que solicitan beca"], ["becaOtorgada", "Solo becas otorgadas"], ["becaSinConfirmar", "Solo becas otorgadas sin confirmar"], ["seleccion", "Elegir personas…"]].map(([x, t]) => el("option", { value: x, textContent: t })));
     grupo.value = borrador.grupo || ""; grupo.onchange = () => { borrador.grupo = grupo.value; mostrarSeleccion(); pintarTotal(); };
     estados.append(grupo);
     const tipo = el("select", {}, el("option", { value: "inscritos", textContent: "Inscritos de este evento" }),
@@ -785,7 +805,7 @@
         el("div", { className: "fila2" }, el("div", { className: "campo" }, el("label", { textContent: "Destinatarios" }), tipo), el("div", { className: "campo" }, el("label", { textContent: "Idioma del pie del correo" }), idioma)),
         estados, cajaSeleccion, filaCopia, total,
         el("div", { className: "campo" }, el("label", { textContent: "Asunto" }), asunto),
-        el("div", { className: "campo" }, el("label", { textContent: "Texto" }), cuerpo, el("div", { className: "ayuda", textContent: "Texto simple: deje una línea en blanco entre párrafos. Las direcciones web (https://…) quedan como enlaces. En los correos a inscritos, {nombre} se reemplaza por el nombre de cada persona, {patrocinador} por el nombre de su profesor/a patrocinador/a (si lo indicó) y {enlace} por su enlace personal para completar el título, el resumen o la respuesta sobre la inscripción voluntaria. La prueba usa como ejemplo a la primera persona de la selección." })),
+        el("div", { className: "campo" }, el("label", { textContent: "Texto" }), cuerpo, el("div", { className: "ayuda", textContent: "Texto simple: deje una línea en blanco entre párrafos. Las direcciones web (https://…) quedan como enlaces. En los correos a inscritos, {nombre} se reemplaza por el nombre de cada persona, {patrocinador} por el nombre de su profesor/a patrocinador/a (si lo indicó) y {enlace} por su enlace personal para completar el título, el resumen o la respuesta sobre la inscripción voluntaria, o para confirmar una beca otorgada. La prueba usa como ejemplo a la primera persona de la selección." })),
         el("div", { className: "acciones-seccion" }, pruebaBtn, enviarBtn),
         info.puedeEnviar ? null : el("p", { className: "vacio", textContent: "Solo el responsable del evento puede enviar correos; usted puede enviarse una prueba y pedirle que lo envíe." })),
       resultado);
