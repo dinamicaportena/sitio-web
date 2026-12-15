@@ -84,8 +84,11 @@ async function bannerEvento(slug, origen) {
 //   "resumen": charla/póster sin título o resumen · "aporte": aún no responde sobre la inscripción voluntaria ·
 //   "aporta": respondió que apoyará con la inscripción voluntaria · "beca": estudiantes que solicitan beca
 //   "seleccion": solo las inscripciones elegidas a mano en el panel (destino.ids), en ese orden
-const GRUPOS = ["resumen", "aporte", "aporta", "beca"];
-const enGrupo = (i, g, insc) => !g || g === "seleccion" || (g === "aporta" ? i.aporte === "si" : g === "beca" ? i.beca === "si" : pendientesInscripcion(i, insc).includes(g));
+//   "becaOtorgada": becas otorgadas · "becaSinConfirmar": becas otorgadas que aún no se confirman
+const GRUPOS = ["resumen", "aporte", "aporta", "beca", "becaOtorgada", "becaSinConfirmar"];
+const enGrupo = (i, g, insc) => !g || g === "seleccion" || (g === "aporta" ? i.aporte === "si" : g === "beca" ? i.beca === "si"
+  : g === "becaOtorgada" ? i.becaEstado === "otorgada" : g === "becaSinConfirmar" ? i.becaEstado === "otorgada" && !i.becaConfirmacion
+  : pendientesInscripcion(i, insc).includes(g));
 // Fichas de una selección: se leen por su clave dentro del evento, así que solo pueden ser inscripciones de ese evento
 const leerSeleccion = async (slug, ids) => { const s = inscStore(); return (await Promise.all((ids || []).map((id) => s.get(`${slug}/${id}`, { type: "json" })))).filter(Boolean); };
 async function fichasInscritos(slug, estados, pendiente, ids) {
@@ -141,7 +144,8 @@ export async function destinatarios(destino) {
   return [];
 }
 const DESC_GRUPO = { resumen: "; solo con título o resumen pendiente", aporte: "; solo sin respuesta sobre la inscripción voluntaria",
-  aporta: "; solo quienes apoyarán con la inscripción voluntaria", beca: "; solo estudiantes que solicitan beca" };
+  aporta: "; solo quienes apoyarán con la inscripción voluntaria", beca: "; solo estudiantes que solicitan beca",
+  becaOtorgada: "; solo becas otorgadas", becaSinConfirmar: "; solo becas otorgadas sin confirmar" };
 const NOMBRE_ESTADO = { aprobada: "aprobadas", pendiente: "pendientes", rechazada: "rechazadas" };
 export async function describirDestino(destino) {
   if (destino.tipo === "lista") return "Lista de divulgación de Dinámica Porteña";
