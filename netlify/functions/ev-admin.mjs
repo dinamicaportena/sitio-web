@@ -6,11 +6,12 @@
 //                                                (nombre, institucion, pais, nivel, tipoPresentacion, tituloCharla, resumen, observaciones),
 //                                                que queda en el historial «ediciones» (quién, cuándo, antes → después)
 //   GET/POST /api/evadmin/:slug/mensajes        correos a los inscritos o a los comités (responsable o central) o a la lista de Dinámica Porteña
-//                                                (queda por aprobar por un administrador central); { prueba: true } lo envía solo a quien escribe
+//                                                (queda por aprobar por un administrador central); { prueba: true } lo envía solo a quien escribe.
+//                                                A inscritos: destino.pendiente = "seleccion" con destino.ids (máx. 500) y destino.copiaPatrocinador
 //   GET/POST/DELETE /api/evadmin/:slug/admins    lista / invitar { email, reenviar? } / quitar { email } (invitar y quitar: responsable o central)
 import { json, error, leerJSON, texto, emailValido, sha256, tokenAleatorio, institucionValida, MSG_INSTITUCION } from "../lib/comun.mjs";
 import { leerRegistro, registroStore, contenidoStore, inscStore, permiso, puedeAdministrar, validarContenido, validarSlug, correo, invitarAdmin, filaComite, guardarArchivoEvento, origenPublico } from "../lib/ev.mjs";
-import { limpiarMensaje, crearMensaje, enviarPrueba, listarMensajes, resumenMensaje, conteoInscritos, conteoComites, suscribirDesdeEvento } from "../lib/mensajes.mjs";
+import { limpiarMensaje, crearMensaje, enviarPrueba, listarMensajes, resumenMensaje, conteoInscritos, conteoComites, suscribirDesdeEvento, comprobarSeleccion } from "../lib/mensajes.mjs";
 import { correosActivos } from "../lib/suscriptores.mjs";
 
 const NIVELES = ["investigador", "postdoc", "doctorado", "magister", "pregrado", "otro"];
@@ -102,6 +103,7 @@ export default async (req, context) => {
       const c = await leerJSON(req); if (!c) return error("Solicitud no válida.");
       try {
         const datos = limpiarMensaje({ ...c, destino: { ...(c.destino || {}), slug } }, { permitidos: ["inscritos", "cientifico", "organizador", "comites", "lista"] });
+        await comprobarSeleccion(datos.destino);   // personas elegidas a mano: del evento y en los estados marcados
         const contacto = correo((await contenidoStore().get(slug, { type: "json" }))?.contenido?.contacto?.email);
         const responderA = emailValido(contacto) ? contacto : p.email;      // las respuestas llegan al contacto del evento
         if (c.prueba) { await enviarPrueba({ ...datos, slug, responderA }, p.email, origen); return json({ ok: true, prueba: p.email }); }

@@ -17,6 +17,7 @@ import { contenidoStore, inscStore, correo as normalizarCorreo, pendientesInscri
 
 export const mensajesStore = () => almacen("mensajes");
 const ESTADOS_INSC = ["aprobada", "pendiente", "rechazada"];
+const ID_INSC = /^[\w-]{1,80}$/, MAX_SELECCION = 500;
 export const COMITES = ["cientifico", "organizador", "comites"];
 const leer = (n) => process.env[n] ?? globalThis.Netlify?.env?.get?.(n);
 export const correosAviso = () => (leer("AVISO_EMAILS") || leer("ADMIN_EMAILS") || "").split(",").map((x) => x.trim()).filter(Boolean);
@@ -43,7 +44,15 @@ export function limpiarMensaje(c, { permitidos }) {
     destino.slug = texto(d.slug, 60);
     destino.estados = (Array.isArray(d.estados) ? d.estados : ["aprobada"]).filter((e) => ESTADOS_INSC.includes(e));
     if (!destino.estados.length) throw new Error("Elija al menos un estado de inscripción.");
-    destino.pendiente = GRUPOS.includes(d.pendiente) ? d.pendiente : "";
+    destino.pendiente = GRUPOS.includes(d.pendiente) || d.pendiente === "seleccion" ? d.pendiente : "";
+    if (destino.pendiente === "seleccion") {   // personas elegidas a mano (ids de inscripción del evento)
+      const ids = Array.isArray(d.ids) ? d.ids : [];
+      if (ids.some((x) => typeof x !== "string" || !ID_INSC.test(x))) throw new Error("La selección de personas no es válida.");
+      destino.ids = [...new Set(ids)];
+      if (!destino.ids.length) throw new Error("Elija al menos una persona.");
+      if (destino.ids.length > MAX_SELECCION) throw new Error(`Puede elegir como máximo ${MAX_SELECCION} personas por correo.`);
+    }
+    destino.copiaPatrocinador = d.copiaPatrocinador === true;
   }
   if (tipo === "correos") {
     const { validos, invalidos } = interpretar(texto(d.texto, 20000));
@@ -74,18 +83,37 @@ async function bannerEvento(slug, origen) {
 // Inscripciones que reciben un correo: por estado y, opcionalmente, solo un grupo (campo «pendiente» del destino):
 //   "resumen": charla/póster sin título o resumen · "aporte": aún no responde sobre la inscripción voluntaria ·
 //   "aporta": respondió que apoyará con la inscripción voluntaria · "beca": estudiantes que solicitan beca
+//   "seleccion": solo las inscripciones elegidas a mano en el panel (destino.ids), en ese orden
 const GRUPOS = ["resumen", "aporte", "aporta", "beca"];
-const enGrupo = (i, g, insc) => !g || (g === "aporta" ? i.aporte === "si" : g === "beca" ? i.beca === "si" : pendientesInscripcion(i, insc).includes(g));
-async function fichasInscritos(slug, estados, pendiente) {
-  const s = inscStore(), { blobs } = await s.list({ prefix: slug + "/" });
-  const todas = (await Promise.all(blobs.map((b) => s.get(b.key, { type: "json" })))).filter(Boolean);
+const enGrupo = (i, g, insc) => !g || g === "seleccion" || (g === "aporta" ? i.aporte === "si" : g === "beca" ? i.beca === "si" : pendientesInscripcion(i, insc).includes(g));
+// Fichas de una selección: se leen por su clave dentro del evento, así que solo pueden ser inscripciones de ese evento
+const leerSeleccion = async (slug, ids) => { const s = inscStore(); return (await Promise.all((ids || []).map((id) => s.get(`${slug}/${id}`, { type: "json" })))).filter(Boolean); };
+async function fichasInscritos(slug, estados, pendiente, ids) {
+  let todas;
+  if (pendiente === "seleccion") todas = await leerSeleccion(slug, ids);
+  else { const s = inscStore(), { blobs } = await s.list({ prefix: slug + "/" }); todas = (await Promise.all(blobs.map((b) => s.get(b.key, { type: "json" })))).filter(Boolean); }
   const insc = (await contenidoEvento(slug))?.inscripcion || {};
   const vistos = new Set();
   return todas.filter((i) => i.email && estados.includes(i.estado) && enGrupo(i, pendiente, insc))
     .filter((i) => { const e = normalizarCorreo(i.email); if (!emailValido(e) || vistos.has(e)) return false; vistos.add(e); return true; });
 }
-async function inscritos(slug, estados, pendiente) {
-  return (await fichasInscritos(slug, estados, pendiente)).map((i) => normalizarCorreo(i.email));
+const fichasDestino = (d) => fichasInscritos(d.slug, d.estados, d.pendiente, d.ids);
+async function inscritos(destino) {
+  return (await fichasDestino(destino)).map((i) => normalizarCorreo(i.email));
+}
+// Correo del profesor/a patrocinador/a de una inscripción (normalizado, sin espacios), si es válido y distinto del de la persona
+// (se guarda como patrocinador: { nombre, email }; se acepta también patrocinadorEmail / patrocinador como texto)
+const nombrePatrocinador = (i) => (typeof i?.patrocinador === "string" ? i.patrocinador : i?.patrocinador?.nombre) || "";
+export const correoPatrocinador = (i) => { const e = normalizarCorreo(String(i?.patrocinador?.email || i?.patrocinadorEmail || "").replace(/\s+/g, ""));
+  return emailValido(e) && e !== normalizarCorreo(i?.email) ? e : ""; };
+// Comprueba que las personas elegidas a mano sean inscripciones de este evento, con correo y en los estados elegidos
+export async function comprobarSeleccion(destino) {
+  if (destino?.tipo !== "inscritos" || destino.pendiente !== "seleccion") return;
+  const fichas = await leerSeleccion(destino.slug, destino.ids);
+  if (fichas.length !== destino.ids.length) throw new Error("Algunas personas elegidas ya no están inscritas en este evento. Actualice la lista de inscripciones y vuelva a elegir.");
+  const fuera = fichas.filter((i) => !destino.estados.includes(i.estado));
+  if (fuera.length) throw new Error(`${fuera.length} persona(s) elegida(s) no tienen los estados de inscripción marcados (p. ej. ${fuera[0].nombre || "sin nombre"}).`);
+  if (!fichas.some((i) => emailValido(normalizarCorreo(i.email)))) throw new Error("Ninguna de las personas elegidas tiene un correo válido.");
 }
 // Integrantes con correo de un comité. Con «un solo comité» (comiteUnico), el organizador es el mismo comité científico.
 const filasComite = (c, tipo) => tipo === "comites" ? [...(c?.cientifico || []), ...(c?.comiteUnico ? [] : c?.organizadores || [])]
@@ -108,7 +136,7 @@ export async function conteoComites(slug) {
 export async function destinatarios(destino) {
   if (destino.tipo === "lista") return correosActivos();
   if (COMITES.includes(destino.tipo)) return integrantesComite(destino.slug, destino.tipo);
-  if (destino.tipo === "inscritos") return inscritos(destino.slug, destino.estados, destino.pendiente);
+  if (destino.tipo === "inscritos") return inscritos(destino);
   if (destino.tipo === "correos") return destino.correos;
   return [];
 }
@@ -117,7 +145,11 @@ const DESC_GRUPO = { resumen: "; solo con título o resumen pendiente", aporte: 
 const NOMBRE_ESTADO = { aprobada: "aprobadas", pendiente: "pendientes", rechazada: "rechazadas" };
 export async function describirDestino(destino) {
   if (destino.tipo === "lista") return "Lista de divulgación de Dinámica Porteña";
-  if (destino.tipo === "inscritos") return `Inscritos de «${await nombreEvento(destino.slug)}» (${destino.estados.map((e) => NOMBRE_ESTADO[e]).join(", ")}${DESC_GRUPO[destino.pendiente] || ""})`;
+  if (destino.tipo === "inscritos") {
+    const copia = destino.copiaPatrocinador ? ", con copia a patrocinadores" : "";
+    if (destino.pendiente === "seleccion") return `Inscritos de «${await nombreEvento(destino.slug)}» (selección de ${destino.ids.length} ${destino.ids.length === 1 ? "persona" : "personas"}${copia})`;
+    return `Inscritos de «${await nombreEvento(destino.slug)}» (${destino.estados.map((e) => NOMBRE_ESTADO[e]).join(", ")}${DESC_GRUPO[destino.pendiente] || ""}${destino.copiaPatrocinador ? "; con copia a patrocinadores" : ""})`;
+  }
   if (COMITES.includes(destino.tipo)) return `${await nombreComite(destino.slug, destino.tipo)} de «${await nombreEvento(destino.slug)}»`;
   return `${destino.correos.length} correo(s): ${destino.correos.slice(0, 3).join(", ")}${destino.correos.length > 3 ? "…" : ""}`;
 }
@@ -145,7 +177,8 @@ async function piePersonal(m, ev) {
 }
 
 // ---------- Envío ----------
-const personalizar = (texto, i, slug, origen) => texto.replace(/\{nombre\}/g, i.nombre || "").replace(/\{enlace\}/g, enlaceCompletar(origen, slug, i.id, i.idioma));
+const personalizar = (texto, i, slug, origen) => texto.replace(/\{nombre\}/g, i.nombre || "").replace(/\{patrocinador\}/g, nombrePatrocinador(i))
+  .replace(/\{enlace\}/g, enlaceCompletar(origen, slug, i.id, i.idioma));
 // m: mensaje ya validado y guardado; encola el envío y devuelve { total }
 // Texto del correo con la firma de Dinámica Porteña al final (si se pidió)
 async function conFirma(m) {
@@ -179,23 +212,26 @@ export async function despacharMensaje(m, origen) {
   const remitenteNombre = ev ? `${ev} · Dinámica Porteña` : "Dinámica Porteña";
   const adjuntos = m.destino.tipo === "inscritos" ? await adjuntoAfiche(m.destino.slug, ev || await nombreEvento(m.destino.slug), origen) : [];
   const base = { tipo: "mensaje", idioma: m.idioma, asunto: m.asunto, destinatarios: para, remitenteNombre, responderA: m.responderA || undefined, mensaje: m.id, adjuntos };
-  let trabajo;
+  let trabajo, copias = 0;
   if (m.destino.tipo === "lista") trabajo = await encolarEnvio({ ...base, texto: cuerpo, html: htmlDeTexto(cuerpo, { banner }) }, origen);
   else {
     const pie = await piePersonal(m, ev);
     const personal = { asunto: m.asunto, texto: cuerpo + pie, responderA: m.responderA || undefined, html: banner ? htmlDeTexto(cuerpo + pie, { banner }) : undefined };
     let porDestinatario = Object.fromEntries(para.map((p) => [p, personal]));
-    // Marcadores en los correos a inscritos: {nombre} y {enlace} (enlace personal para completar título, resumen, etc.)
-    if (m.destino.tipo === "inscritos" && /\{(nombre|enlace)\}/.test(cuerpo)) {
-      const fichas = await fichasInscritos(m.destino.slug, m.destino.estados, m.destino.pendiente);
+    // Correos por persona a los inscritos: marcadores {nombre}, {patrocinador} y {enlace} (enlace personal para completar
+    // título, resumen, etc.), selección a mano y/o copia al profesor/a patrocinador/a de cada inscripción
+    const d = m.destino;
+    if (d.tipo === "inscritos" && (/\{(nombre|enlace|patrocinador)\}/.test(cuerpo) || d.pendiente === "seleccion" || d.copiaPatrocinador)) {
+      const fichas = await fichasDestino(d);
       porDestinatario = Object.fromEntries(fichas.map((i) => {
-        const t = personalizar(cuerpo, i, m.destino.slug, origen) + pie;
-        return [normalizarCorreo(i.email), { ...personal, texto: t, html: banner ? htmlDeTexto(t, { banner }) : undefined }];
+        const t = personalizar(cuerpo, i, d.slug, origen) + pie, copia = d.copiaPatrocinador ? correoPatrocinador(i) : "";
+        return [normalizarCorreo(i.email), { ...personal, texto: t, html: banner ? htmlDeTexto(t, { banner }) : undefined, ...(copia ? { copia } : {}) }];
       }));
+      copias = Object.values(porDestinatario).filter((x) => x.copia).length;
     }
     trabajo = await encolarEnvio({ ...base, texto: "", porDestinatario }, origen);
   }
-  return { total: para.length, trabajo: trabajo.id };
+  return { total: para.length, trabajo: trabajo.id, copias };
 }
 
 // Prueba: el mismo correo solo a quien lo escribe, marcado [PRUEBA]
@@ -208,8 +244,14 @@ export async function enviarPrueba(m, a, origen) {
     : await piePersonal(m, ev);
   let cuerpo = await conFirma(m);
   if (m.destino.tipo === "inscritos") {   // en la prueba, los marcadores se muestran con un ejemplo (la primera persona de la selección, si hay)
-    const ej = (await fichasInscritos(m.destino.slug, m.destino.estados, m.destino.pendiente))[0];
-    cuerpo = ej ? personalizar(cuerpo, ej, m.destino.slug, origen) : cuerpo.replace(/\{nombre\}/g, "(nombre)").replace(/\{enlace\}/g, "(enlace personal)");
+    const d = m.destino, ej = (await fichasDestino(d))[0];
+    cuerpo = ej ? personalizar(cuerpo, ej, d.slug, origen) : cuerpo.replace(/\{nombre\}/g, "(nombre)").replace(/\{patrocinador\}/g, "(patrocinador/a)").replace(/\{enlace\}/g, "(enlace personal)");
+    // Con selección o copia: a quién iría realmente el correo de ese ejemplo (la prueba no lleva copia real)
+    if (ej && (d.pendiente === "seleccion" || d.copiaPatrocinador)) {
+      const cc = d.copiaPatrocinador ? correoPatrocinador(ej) : "";
+      const linea = `(Prueba: este correo iría a ${normalizarCorreo(ej.email)}${cc ? ` con copia a ${cc}` : d.copiaPatrocinador ? ", sin copia: la inscripción no indica un correo de patrocinador/a válido" : ""})`;
+      cuerpo = `${linea}\n\n${cuerpo}`;
+    }
   }
   const adjuntos = m.destino.tipo === "inscritos" ? await adjuntoAfiche(m.destino.slug, ev || await nombreEvento(m.destino.slug), origen) : [];
   const html = (m.destino.tipo === "lista" || banner) ? htmlDeTexto(cuerpo + pie, { banner }) : undefined;
@@ -227,7 +269,7 @@ export async function crearMensaje({ datos, autor, slug = null, origen, porAprob
     return m;
   }
   const r = await despacharMensaje(m, origen);
-  Object.assign(m, { estado: "enviado", enviado: new Date().toISOString(), total: r.total, trabajo: r.trabajo }, r.para ? { para: r.para, copia: r.copia } : {});
+  Object.assign(m, { estado: "enviado", enviado: new Date().toISOString(), total: r.total, trabajo: r.trabajo }, r.copias ? { copias: r.copias } : {}, r.para ? { para: r.para, copia: r.copia } : {});
   await mensajesStore().setJSON(m.id, m);
   return m;
 }
@@ -257,7 +299,7 @@ export async function listarMensajes({ slug } = {}) {
 }
 // Lo que se muestra en los paneles (sin el texto completo en la lista general)
 export const resumenMensaje = (m) => ({ id: m.id, creado: m.creado, autor: m.autor, slug: m.slug, asunto: m.asunto, cuerpo: m.cuerpo, idioma: m.idioma,
-  destino: m.destino.tipo, descripcion: m.descripcion, estado: m.estado, total: m.total ?? null, enviado: m.enviado || null,
+  destino: m.destino.tipo, descripcion: m.descripcion, estado: m.estado, total: m.total ?? null, copias: m.copias || 0, enviado: m.enviado || null,
   aprobadoPor: m.aprobadoPor || null, para: m.para || null, rechazadoPor: m.rechazadoPor || null, motivo: m.motivo || null });
 
 // ---------- Avisos ----------

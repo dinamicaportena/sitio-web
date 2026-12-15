@@ -565,7 +565,12 @@
 
   // ---------- correos ----------
   // A los inscritos (los envía el responsable) o a la lista de Dinámica Porteña (queda por aprobar por un administrador central).
-  const borrador = { tipo: "inscritos", grupo: "", estados: { aprobada: true, pendiente: false, rechazada: false }, asunto: "", cuerpo: "", idioma: "es" };
+  // grupo "seleccion": personas elegidas a mano (borrador.ids); copiaPatrocinador: CC al profesor/a patrocinador/a de cada inscripción
+  const borrador = { tipo: "inscritos", grupo: "", estados: { aprobada: true, pendiente: false, rechazada: false }, ids: [], copiaPatrocinador: false, asunto: "", cuerpo: "", idioma: "es" };
+  const correoValido = (e) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(e);
+  // Correo del patrocinador/a de una inscripción (misma regla que el servidor: normalizado, sin espacios, distinto del de la persona)
+  const correoPatrocinador = (i) => { const e = String(i.patrocinador?.email || i.patrocinadorEmail || "").replace(/\s+/g, "").toLowerCase();
+    return correoValido(e) && e !== String(i.email || "").trim().toLowerCase() ? e : ""; };
   const MESES_ES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
   const MESES_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   function rangoFechasSimple(inicio, fin, en) {
@@ -659,30 +664,71 @@
     const esComite = () => ["cientifico", "organizador", "comites"].includes(borrador.tipo);
     if (com.unico && (borrador.tipo === "organizador" || borrador.tipo === "comites")) borrador.tipo = "cientifico";
     const NOMBRE_COMITE = { cientifico: com.unico ? "Comité científico y organizador" : "Comité científico", organizador: "Comité organizador", comites: "Ambos comités" };
+    const esSeleccion = () => borrador.tipo === "inscritos" && borrador.grupo === "seleccion";
+    // Inscripciones que recibirían el correo (con la lista cargada en el panel): por estado y grupo, o las elegidas a mano
+    const destinatariosInsc = () => {
+      if (esSeleccion()) { const porId = new Map(inscripciones.map((i) => [i.id, i]));
+        return borrador.ids.map((id) => porId.get(id)).filter((i) => i && i.email && borrador.estados[i.estado]); }
+      return inscripciones.filter((i) => i.email && borrador.estados[i.estado] && enGrupo(i, borrador.grupo));
+    };
     const cuantos = () => borrador.tipo === "lista" ? info.lista : esComite() ? (com[borrador.tipo] || 0)
-      : borrador.grupo ? inscripciones.filter((i) => i.email && borrador.estados[i.estado] && enGrupo(i, borrador.grupo)).length
+      : borrador.grupo ? destinatariosInsc().length
       : Object.entries(borrador.estados).filter(([, x]) => x).reduce((a, [k]) => a + (n[k] || 0), 0);
+    const cuantasCopias = () => borrador.tipo === "inscritos" && borrador.copiaPatrocinador ? destinatariosInsc().filter((i) => correoPatrocinador(i)).length : 0;
     const total = el("p", { className: "nota-ayuda" });
-    const pintarTotal = () => { total.textContent = borrador.tipo === "lista"
+    const pintarTotal = () => { const k = cuantos(), c = cuantasCopias();
+      total.textContent = borrador.tipo === "lista"
       ? `${info.lista} suscriptores de la lista de Dinámica Porteña. El correo quedará por aprobar: un administrador del sitio lo revisa antes de enviarlo, y usted recibirá un aviso.`
       : esComite()
-        ? `${cuantos()} integrante(s) con correo (pestaña Organización). Se envía un solo correo con todos en «Para», visibles entre sí, para que puedan usar «Responder a todos». Usted va en copia y las respuestas le llegan a usted.`
-        : `${cuantos()} destinatario(s). Cada inscrito recibe el correo por separado (nadie ve los demás correos), con una nota que indica que lo recibe por estar inscrito en el evento.`; };
+        ? `${k} integrante(s) con correo (pestaña Organización). Se envía un solo correo con todos en «Para», visibles entre sí, para que puedan usar «Responder a todos». Usted va en copia y las respuestas le llegan a usted.`
+        : `${k} destinatario(s)${esSeleccion() ? " elegido(s)" : ""}. Cada inscrito recibe el correo por separado (nadie ve los demás correos), con una nota que indica que lo recibe por estar inscrito en el evento.`
+          + (borrador.copiaPatrocinador ? ` ${c} ${c === 1 ? "irá" : "irán"} con copia a su profesor/a patrocinador/a${k - c > 0 ? `; ${k - c} sin copia (su inscripción no indica un correo de patrocinador/a válido)` : ""}.` : ""); };
+    // Lista para elegir personas a mano (grupo «Elegir personas…»)
+    const normTxt = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    let buscarSel = "";
+    const listaSel = el("div", { className: "lista-seleccion" });
+    const visiblesSel = () => inscripciones.filter((i) => borrador.estados[i.estado] && normTxt([i.nombre, i.institucion, i.pais].join(" ")).includes(normTxt(buscarSel)));
+    const ESTADO_INSC = { aprobada: "Aprobada", pendiente: "Pendiente", rechazada: "Rechazada" };
+    const pintarSeleccion = () => {
+      const elegidos = new Set(borrador.ids), filas = visiblesSel();
+      listaSel.replaceChildren(...(filas.length ? filas.map((i) => {
+        const c = el("input", { type: "checkbox", checked: elegidos.has(i.id), disabled: !i.email });
+        c.onchange = () => { borrador.ids = c.checked ? [...borrador.ids.filter((x) => x !== i.id), i.id] : borrador.ids.filter((x) => x !== i.id); pintarTotal(); };
+        const pat = correoPatrocinador(i);
+        return el("label", { className: "fila-seleccion" + (i.email ? "" : " sin-correo") }, c,
+          el("span", { className: "datos" }, el("strong", { textContent: i.nombre || "(sin nombre)" }),
+            el("span", { className: "sub", textContent: [i.institucion, i.pais, NIVELES[i.nivel] || i.nivel, ESTADO_INSC[i.estado]].filter(Boolean).join(" · ") + (i.email ? "" : " · sin correo") }),
+            i.beca === "si" ? el("span", { className: "sub" }, el("span", { className: "chip alerta", textContent: "Pidió beca" }),
+              document.createTextNode(` Patrocina: ${i.patrocinador?.nombre || "—"}${pat ? " (" + pat + ")" : ""}`)) : null));
+      }) : [el("p", { className: "vacio", textContent: inscripciones.length ? "Ninguna inscripción coincide con los estados marcados y la búsqueda." : "No hay inscripciones cargadas." })]));
+    };
+    const buscador = el("input", { type: "search", placeholder: "Buscar por nombre, institución o país", value: buscarSel });
+    buscador.oninput = () => { buscarSel = buscador.value; pintarSeleccion(); };
+    const marcarVisibles = el("button", { type: "button", className: "boton sec peq", textContent: "Marcar todas las visibles", onclick: () => {
+      const ya = new Set(borrador.ids); borrador.ids = [...borrador.ids, ...visiblesSel().filter((i) => i.email && !ya.has(i.id)).map((i) => i.id)]; pintarSeleccion(); pintarTotal(); } });
+    const desmarcar = el("button", { type: "button", className: "boton sec peq", textContent: "Desmarcar todas", onclick: () => { borrador.ids = []; pintarSeleccion(); pintarTotal(); } });
+    const cajaSeleccion = el("div", { className: "bloque-seleccion" },
+      el("div", { className: "acciones-seccion", style: "margin:0 0 8px;align-items:center" }, buscador, marcarVisibles, desmarcar),
+      listaSel, el("p", { className: "nota-ayuda", textContent: "La lista muestra las inscripciones de los estados marcados. La selección se conserva al cambiar de pestaña; solo se envía a las personas marcadas que estén en los estados elegidos." }));
+    const copiaPat = el("input", { type: "checkbox", checked: borrador.copiaPatrocinador });
+    copiaPat.onchange = () => { borrador.copiaPatrocinador = copiaPat.checked; pintarTotal(); };
+    const filaCopia = el("label", { className: "casilla" }, copiaPat, el("span", { textContent: "Copia al profesor/a patrocinador/a (si la inscripción lo indica)" }));
+    const mostrarSeleccion = () => { cajaSeleccion.classList.toggle("oculto", !esSeleccion()); filaCopia.classList.toggle("oculto", borrador.tipo !== "inscritos"); if (esSeleccion()) pintarSeleccion(); };
     const estados = el("div", { className: "fila-casillas" }, ...[["aprobada", "Aprobadas"], ["pendiente", "Pendientes"], ["rechazada", "Rechazadas"]].map(([k, t]) => {
-      const c = el("input", { type: "checkbox", checked: borrador.estados[k] }); c.onchange = () => { borrador.estados[k] = c.checked; pintarTotal(); };
+      const c = el("input", { type: "checkbox", checked: borrador.estados[k] }); c.onchange = () => { borrador.estados[k] = c.checked; mostrarSeleccion(); pintarTotal(); };
       return el("label", { className: "casilla" }, c, el("span", { textContent: `${t} (${n[k] || 0})` }));
     }));
     const grupo = el("select", {}, ...[["", "Todas las inscripciones de esos estados"], ["resumen", "Solo con título o resumen pendiente"], ["aporte", "Solo sin respuesta sobre la inscripción voluntaria (inscripciones antiguas)"],
-      ["aporta", "Solo quienes apoyarán con la inscripción voluntaria"], ["beca", "Solo estudiantes que solicitan beca"]].map(([x, t]) => el("option", { value: x, textContent: t })));
-    grupo.value = borrador.grupo || ""; grupo.onchange = () => { borrador.grupo = grupo.value; pintarTotal(); };
+      ["aporta", "Solo quienes apoyarán con la inscripción voluntaria"], ["beca", "Solo estudiantes que solicitan beca"], ["seleccion", "Elegir personas…"]].map(([x, t]) => el("option", { value: x, textContent: t })));
+    grupo.value = borrador.grupo || ""; grupo.onchange = () => { borrador.grupo = grupo.value; mostrarSeleccion(); pintarTotal(); };
     estados.append(grupo);
     const tipo = el("select", {}, el("option", { value: "inscritos", textContent: "Inscritos de este evento" }),
       el("option", { value: "cientifico", textContent: `${NOMBRE_COMITE.cientifico} (${com.cientifico || 0})` }),
       com.unico ? null : el("option", { value: "organizador", textContent: `${NOMBRE_COMITE.organizador} (${com.organizador || 0})` }),
       com.unico ? null : el("option", { value: "comites", textContent: `Ambos comités (${com.comites || 0})` }),
       el("option", { value: "lista", textContent: "Lista de divulgación de Dinámica Porteña (requiere aprobación)" }));
-    tipo.value = borrador.tipo; tipo.onchange = () => { borrador.tipo = tipo.value; estados.classList.toggle("oculto", borrador.tipo !== "inscritos"); pintarTotal(); };
-    estados.classList.toggle("oculto", borrador.tipo !== "inscritos"); pintarTotal();
+    tipo.value = borrador.tipo; tipo.onchange = () => { borrador.tipo = tipo.value; estados.classList.toggle("oculto", borrador.tipo !== "inscritos"); mostrarSeleccion(); pintarTotal(); };
+    estados.classList.toggle("oculto", borrador.tipo !== "inscritos"); mostrarSeleccion(); pintarTotal();
     const asunto = el("input", { type: "text", maxLength: 200, value: borrador.asunto }); asunto.oninput = () => { borrador.asunto = asunto.value; };
     const cuerpo = el("textarea", { className: "alto", value: borrador.cuerpo, placeholder: "Estimados/as:\n\n…\n\nSaludos cordiales,\nComité organizador" }); cuerpo.oninput = () => { borrador.cuerpo = cuerpo.value; };
     cuerpo.rows = 12;
@@ -690,14 +736,14 @@
     const plantillaBtn = el("button", { type: "button", className: "boton sec peq", textContent: "Usar plantilla: Save the date", onclick: () => {
       if ((borrador.asunto || borrador.cuerpo) && !confirm("Esto reemplaza el asunto y el texto escritos. ¿Continuar?")) return;
       const p = plantillaSaveTheDate(idioma.value === "en");
-      borrador.tipo = "lista"; tipo.value = "lista"; estados.classList.add("oculto");
+      borrador.tipo = "lista"; tipo.value = "lista"; estados.classList.add("oculto"); mostrarSeleccion();
       borrador.asunto = asunto.value = p.asunto; borrador.cuerpo = cuerpo.value = p.cuerpo;
       pintarTotal();
     } });
     const inscripcionBtn = el("button", { type: "button", className: "boton sec peq", textContent: "Usar plantilla: Inscripciones abiertas", onclick: () => {
       if ((borrador.asunto || borrador.cuerpo) && !confirm("Esto reemplaza el asunto y el texto escritos. ¿Continuar?")) return;
       const p = plantillaInscripcionAbierta(idioma.value === "en");
-      borrador.tipo = "lista"; tipo.value = "lista"; estados.classList.add("oculto");
+      borrador.tipo = "lista"; tipo.value = "lista"; estados.classList.add("oculto"); mostrarSeleccion();
       borrador.asunto = asunto.value = p.asunto; borrador.cuerpo = cuerpo.value = p.cuerpo;
       pintarTotal();
     } });
@@ -706,21 +752,30 @@
       irARecordatorio(g);
     } });
     const cuerpoEnvio = (prueba) => ({ prueba, asunto: borrador.asunto, cuerpo: borrador.cuerpo, idioma: borrador.idioma,
-      destino: { tipo: borrador.tipo, pendiente: borrador.tipo === "inscritos" ? borrador.grupo || "" : "", estados: Object.entries(borrador.estados).filter(([, x]) => x).map(([k]) => k) } });
+      destino: { tipo: borrador.tipo, pendiente: borrador.tipo === "inscritos" ? borrador.grupo || "" : "", estados: Object.entries(borrador.estados).filter(([, x]) => x).map(([k]) => k),
+        ...(esSeleccion() ? { ids: destinatariosInsc().map((i) => i.id) } : {}), ...(borrador.tipo === "inscritos" ? { copiaPatrocinador: borrador.copiaPatrocinador } : {}) } });
+    const faltaSeleccion = () => {
+      if (!esSeleccion()) return false;
+      const k = destinatariosInsc().length;
+      if (!k) { aviso("aviso-panel", "error", "Elija al menos una persona (con correo y en los estados marcados)."); return true; }
+      if (k > 500) { aviso("aviso-panel", "error", `Eligió ${k} personas; el máximo por correo es 500.`); return true; }
+      return false; };
     const enviarBtn = el("button", { type: "button", className: "boton", textContent: "Enviar", disabled: !info.puedeEnviar });
     enviarBtn.onclick = async () => {
-      const k = cuantos();
+      if (faltaSeleccion()) return;
+      const k = cuantos(), c = cuantasCopias();
       if (!confirm(borrador.tipo === "lista" ? `¿Pedir el envío de «${borrador.asunto}» a la lista de Dinámica Porteña (${k} suscriptores)? Un administrador del sitio debe aprobarlo.`
         : esComite() ? `¿Enviar «${borrador.asunto}» a ${borrador.tipo === "comites" ? "ambos comités" : "el " + NOMBRE_COMITE[borrador.tipo].toLowerCase()} (${k} integrante(s), visibles entre sí)? No se puede deshacer.`
-        : `¿Enviar «${borrador.asunto}» a ${k} inscrito(s)? No se puede deshacer.`)) return;
+        : `¿Enviar «${borrador.asunto}» a ${k} ${k === 1 ? "persona" : "personas"} ${esSeleccion() ? (k === 1 ? "elegida" : "elegidas") : (k === 1 ? "inscrita" : "inscritas")}${borrador.copiaPatrocinador ? `, con ${c} ${c === 1 ? "copia" : "copias"} a profesores/as patrocinadores/as` : ""}? Cada persona recibe su propio correo. No se puede deshacer.`)) return;
       enviarBtn.disabled = true;
       try {
         const m = await DP.api(API + "/mensajes", { method: "POST", body: cuerpoEnvio(false) });
-        Object.assign(borrador, { asunto: "", cuerpo: "" }); await dibujarVista();
-        aviso("aviso-panel", "ok", m.estado === "por-aprobar" ? "Solicitud enviada: el correo quedó por aprobar por un administrador de Dinámica Porteña." : esComite() ? `Correo enviado a ${m.total} integrante(s), con usted en copia.` : `Correo en envío a ${m.total} destinatario(s).`);
+        Object.assign(borrador, { asunto: "", cuerpo: "", ids: [], copiaPatrocinador: false }); if (borrador.grupo === "seleccion") borrador.grupo = ""; await dibujarVista();
+        aviso("aviso-panel", "ok", m.estado === "por-aprobar" ? "Solicitud enviada: el correo quedó por aprobar por un administrador de Dinámica Porteña." : esComite() ? `Correo enviado a ${m.total} integrante(s), con usted en copia.` : `Correo en envío a ${m.total} destinatario(s)${m.copias ? `, ${m.copias} con copia a su patrocinador/a` : ""}.`);
       } catch (e) { enviarBtn.disabled = false; if (e.estado === 401) return sesionVencida(); aviso("aviso-panel", "error", e.message); }
     };
     const pruebaBtn = el("button", { type: "button", className: "boton sec", textContent: "Enviarme una prueba", onclick: async () => {
+      if (faltaSeleccion()) return;
       try { const r = await DP.api(API + "/mensajes", { method: "POST", body: cuerpoEnvio(true) }); aviso("aviso-panel", "ok", `Prueba enviada a ${r.prueba}.`); }
       catch (e) { if (e.estado === 401) return sesionVencida(); aviso("aviso-panel", "error", e.message); } } });
     v.append(el("p", { className: "nota-ayuda", textContent: "Los correos salen desde la cuenta de Dinámica Porteña, con el nombre del evento como remitente. Las respuestas llegan al correo de contacto del evento (pestaña Organización) o, si no hay, al suyo." }),
@@ -728,9 +783,9 @@
         el("div", { className: "acciones-seccion", style: "margin-bottom:10px" }, plantillaBtn, inscripcionBtn,
           recordatorioBtn("resumen", "Plantilla: recordar título y resumen"), inscripciones.some((i) => i.estado !== "rechazada" && pendientesDe(i).includes("aporte")) ? recordatorioBtn("aporte", "Plantilla: recordar inscripción voluntaria") : null),
         el("div", { className: "fila2" }, el("div", { className: "campo" }, el("label", { textContent: "Destinatarios" }), tipo), el("div", { className: "campo" }, el("label", { textContent: "Idioma del pie del correo" }), idioma)),
-        estados, total,
+        estados, cajaSeleccion, filaCopia, total,
         el("div", { className: "campo" }, el("label", { textContent: "Asunto" }), asunto),
-        el("div", { className: "campo" }, el("label", { textContent: "Texto" }), cuerpo, el("div", { className: "ayuda", textContent: "Texto simple: deje una línea en blanco entre párrafos. Las direcciones web (https://…) quedan como enlaces. En los correos a inscritos, {nombre} se reemplaza por el nombre de cada persona y {enlace} por su enlace personal para completar el título, el resumen o la respuesta sobre la inscripción voluntaria." })),
+        el("div", { className: "campo" }, el("label", { textContent: "Texto" }), cuerpo, el("div", { className: "ayuda", textContent: "Texto simple: deje una línea en blanco entre párrafos. Las direcciones web (https://…) quedan como enlaces. En los correos a inscritos, {nombre} se reemplaza por el nombre de cada persona, {patrocinador} por el nombre de su profesor/a patrocinador/a (si lo indicó) y {enlace} por su enlace personal para completar el título, el resumen o la respuesta sobre la inscripción voluntaria. La prueba usa como ejemplo a la primera persona de la selección." })),
         el("div", { className: "acciones-seccion" }, pruebaBtn, enviarBtn),
         info.puedeEnviar ? null : el("p", { className: "vacio", textContent: "Solo el responsable del evento puede enviar correos; usted puede enviarse una prueba y pedirle que lo envíe." })),
       resultado);

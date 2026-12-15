@@ -112,3 +112,15 @@
 /* Formulario «Editar» de una inscripción (fila bajo la inscripción) */
 .tabla-insc tr.fila-edicion > td{background:#f6f8fa}
 .edicion-insc{margin:4px 0}
+/* Correos: elegir personas a mano */
+.bloque-seleccion{margin:4px 0 8px}
+.bloque-seleccion input[type=search]{flex:1;min-width:220px}
+.lista-seleccion{max-height:380px;overflow:auto;border:1px solid var(--borde);border-radius:6px;background:#fff}
+.lista-seleccion .vacio{margin:10px 12px}
+.fila-seleccion{display:flex;gap:10px;align-items:flex-start;padding:7px 12px;border-bottom:1px solid var(--borde);cursor:pointer;font-weight:400}
+.fila-seleccion:last-child{border-bottom:0}
+.fila-seleccion:hover{background:#f6f8fa}
+.fila-seleccion input{margin-top:3px}
+.fila-seleccion .datos{display:flex;flex-direction:column;min-width:0}
+.fila-seleccion .sub{font-size:12.5px;color:var(--texto-suave)}
+.fila-seleccion.sin-correo{opacity:.6;cursor:default}
