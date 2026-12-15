@@ -217,3 +217,7 @@ a.sponsor.solo-logo:hover{opacity:.8}
 .fechas-importantes dd.plazo,strong.fecha.plazo{color:var(--rojo,#c8102e);font-weight:700}
 strong.fecha{font-weight:700}
 .fechas-importantes dd.por-confirmar{font-weight:400;font-style:italic;color:var(--texto-suave,#5a6470)}
+
+/* Confirmación de beca con el enlace personal */
+.completar-beca{margin-bottom:18px}
+.completar-beca .acciones-beca{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
