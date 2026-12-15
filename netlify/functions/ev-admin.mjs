@@ -155,6 +155,16 @@ export default async (req, context) => {
       if (c.publicar !== undefined) nueva.publicar = Boolean(c.publicar);
       if (c.nota !== undefined) nueva.nota = texto(c.nota, 500);
       const ahora = new Date().toISOString();
+      // Decisión sobre la beca (solo inscripciones que la pidieron): "" sin decidir · "otorgada" · "rechazada".
+      // Queda en el historial de ediciones; la confirmación del estudiante (becaConfirmacion) llega por su enlace personal.
+      if (c.becaEstado !== undefined) {
+        if (!["", "otorgada", "rechazada"].includes(c.becaEstado)) return error("Estado de beca no válido.");
+        if (actual.beca !== "si") return error("Esta inscripción no solicitó beca.");
+        if ((actual.becaEstado || "") !== c.becaEstado) {
+          nueva.becaEstado = c.becaEstado;
+          nueva.ediciones = [...(actual.ediciones || []), { por: p.email, fecha: ahora, cambios: { becaEstado: { antes: actual.becaEstado || "", despues: c.becaEstado } } }].slice(-30);
+        }
+      }
       if (c.estado !== undefined || c.publicar !== undefined || c.nota !== undefined) { nueva.revisadaPor = p.email; nueva.revisada = ahora; }
       // Corrección de datos de la inscripción por un administrador del evento (o central): se guarda quién, cuándo y qué cambió
       if (c.datos && typeof c.datos === "object") {

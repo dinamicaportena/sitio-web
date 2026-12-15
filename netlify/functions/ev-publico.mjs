@@ -2,7 +2,8 @@
 //   GET  /api/evento/:slug               contenido publicado + lista pública de participantes (solo nombre, institución y país)
 //   POST /api/evento/:slug/inscripcion   inscripción (se rechaza si el evento no está publicado, la inscripción está cerrada o venció el plazo)
 //   GET/POST /api/evento/:slug/completar?c=<id.firma>   enlace personal (enviado por correo) para completar después el título y
-//                                        resumen de la charla o póster y la respuesta sobre la inscripción voluntaria
+//                                        resumen de la charla o póster, la respuesta sobre la inscripción voluntaria y
+//                                        la confirmación de una beca otorgada
 // Un evento en borrador solo lo ve (vista previa) quien tiene permiso sobre él.
 import { json, error, leerJSON, texto, emailValido, sha256, institucionValida, MSG_INSTITUCION } from "../lib/comun.mjs";
 import { enviarConfirmacion } from "../lib/confirmacion-inscripcion.mjs";
@@ -40,7 +41,9 @@ export default async (req, context) => {
     if (!i) return error("La inscripción ya no existe.", 404);
     const insc = guardado?.contenido?.inscripcion || {};
     const vista = (x) => ({ nombre: x.nombre, tipoPresentacion: x.tipoPresentacion || "", tituloCharla: x.tituloCharla || "", resumen: x.resumen || "",
-      preguntaAporte: insc.aporte === true && NIVELES_APORTE.includes(x.nivel), aporte: x.aporte || "", pendientes: pendientesInscripcion(x, insc) });
+      preguntaAporte: insc.aporte === true && NIVELES_APORTE.includes(x.nivel), aporte: x.aporte || "", pendientes: pendientesInscripcion(x, insc),
+      becaOtorgada: x.becaEstado === "otorgada", becaConfirmacion: x.becaEstado === "otorgada" ? x.becaConfirmacion || "" : "",
+      becaConfirmadaEn: x.becaEstado === "otorgada" ? x.becaConfirmadaEn || "" : "" });
     if (req.method === "GET") return json(vista(i));
     if (req.method !== "POST") return error("Método no permitido.", 405);
     const c = await leerJSON(req); if (!c) return error("Solicitud no válida.");
@@ -49,7 +52,15 @@ export default async (req, context) => {
       if (c.resumen !== undefined) i.resumen = texto(c.resumen, 3000);
     }
     if (vista(i).preguntaAporte && c.aporte !== undefined) i.aporte = APORTES.includes(c.aporte) ? c.aporte : "";
-    i.completada = new Date().toISOString(); i.actualizada = i.completada;
+    const ahora = new Date().toISOString();
+    // Confirmación de una beca otorgada: «si» (acepta y asistirá) o «no» (no podrá asistir); puede cambiarse
+    if (c.becaConfirmacion !== undefined) {
+      if (i.becaEstado !== "otorgada") return error("Esta inscripción no tiene una beca otorgada.", 403);
+      if (!["si", "no"].includes(c.becaConfirmacion)) return error("Respuesta no válida.");
+      i.becaConfirmacion = c.becaConfirmacion; i.becaConfirmadaEn = ahora;
+    }
+    if (c.tituloCharla !== undefined || c.resumen !== undefined || c.aporte !== undefined) i.completada = ahora;
+    i.actualizada = ahora;
     await s.setJSON(`${slug}/${id}`, i);
     return json({ ok: true, ...vista(i) });
   }
