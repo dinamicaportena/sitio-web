@@ -27,6 +27,10 @@
     fImp: "Key dates", fInsc: "Registration", fRes: "Title and abstract of talks and posters", fBecaPost: "Grant applications", fBecaRes: "Grant results",
     fHasta: (x) => `until ${x}`, fPorConf: "to be confirmed", becaCerrada: "The deadline to apply for grants has passed.",
     becaPlazos: (p, r) => `Applications: ${p}. Results: ${r}.`,
+    becaTit: "Participation scholarship", becaHola: (n) => `${n}, the organization has awarded you a participation scholarship. Please confirm whether you accept it and will attend the event.`,
+    becaSi: "I accept the scholarship and will attend", becaNo: "I will not be able to attend",
+    becaResp: (r, f) => r === "si" ? `Your answer (${f}): you accept the scholarship and will attend. Thank you!` : `Your answer (${f}): you will not be able to attend. Thank you for letting us know.`,
+    becaCambiar: "You can change your answer with the buttons above.",
     compTitulo: "Complete your registration", compHola: (n) => `${n}, here you can add the data that was pending in your registration.`,
     compTit: "Title", compRes: "Abstract", compLatex: "You may use LaTeX (bold, accents, formulas between $…$, etc.).",
     compAporte: "Would you be able to support student participation with a voluntary registration fee?",
@@ -57,6 +61,10 @@
     fImp: "Fechas importantes", fInsc: "Inscripción", fRes: "Título y resumen de charlas y pósteres", fBecaPost: "Postulación a becas", fBecaRes: "Resultados de becas",
     fHasta: (x) => `hasta el ${x}`, fPorConf: "por confirmar", becaCerrada: "El plazo para postular a becas ya terminó.",
     becaPlazos: (p, r) => `Postulación: ${p}. Resultados: ${r}.`,
+    becaTit: "Beca de participación", becaHola: (n) => `${n}, la organización te ha otorgado una beca de participación. Por favor, confirma si la aceptas y asistirás al evento.`,
+    becaSi: "Acepto la beca y asistiré", becaNo: "No podré asistir",
+    becaResp: (r, f) => r === "si" ? `Tu respuesta (${f}): aceptas la beca y asistirás. ¡Gracias!` : `Tu respuesta (${f}): no podrás asistir. Gracias por avisarnos.`,
+    becaCambiar: "Si necesitas cambiar tu respuesta, usa los botones de arriba.",
     compTitulo: "Completar tu inscripción", compHola: (n) => `${n}, aquí puedes agregar los datos que quedaron pendientes en tu inscripción.`,
     compTit: "Título", compRes: "Resumen", compLatex: "Puedes usar LaTeX (negrita, acentos, fórmulas entre $…$, etc.).",
     compAporte: "¿Podrías apoyar la participación de estudiantes con una inscripción voluntaria?",
@@ -620,6 +628,28 @@
     const api = "/api/evento/" + encodeURIComponent(SLUG) + "/completar";
     let d; try { const r = await fetch(api + "?c=" + encodeURIComponent(codigo)); d = r.ok ? await r.json() : null; } catch (e) { d = null; }
     if (!d) { caja.append(el("div", "aviso error", T.compMal)); return; }
+    const hayDatos = Boolean(d.tipoPresentacion || d.preguntaAporte);
+    // Beca otorgada: el estudiante confirma (o no) con un clic; la respuesta queda registrada en el panel del evento
+    if (d.becaOtorgada) {
+      const bloqueBeca = el("div", "completar-beca"), estadoBeca = el("div");
+      const fecha = (iso) => { try { return new Date(iso).toLocaleDateString(EN ? "en-US" : "es-CL", { timeZone: "America/Santiago", day: "numeric", month: "long", year: "numeric" }); } catch (e) { return ""; } };
+      const pintarBeca = (r, f) => { estadoBeca.replaceChildren(); if (r) estadoBeca.append(el("div", "aviso ok", T.becaResp(r, fecha(f))), el("p", "nota-form", T.becaCambiar)); };
+      const responder = async (r, boton) => {
+        botones.forEach((x) => { x.disabled = true; });
+        try {
+          const resp = await fetch(api, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ c: codigo, becaConfirmacion: r }) });
+          const j = await resp.json().catch(() => ({})); if (!resp.ok) throw new Error(j.error || T.errGeneral);
+          pintarBeca(j.becaConfirmacion, j.becaConfirmadaEn);
+        } catch (e) { estadoBeca.replaceChildren(el("div", "aviso error", e.message || T.errGeneral)); }
+        botones.forEach((x) => { x.disabled = false; });
+      };
+      const bSi = el("button", "btn", T.becaSi), bNo = el("button", "btn secondary", T.becaNo), botones = [bSi, bNo];
+      bSi.type = bNo.type = "button"; bSi.onclick = () => responder("si", bSi); bNo.onclick = () => responder("no", bNo);
+      bloqueBeca.append(el("h3", "", T.becaTit), el("p", "", T.becaHola(d.nombre)), (() => { const a = el("div", "acciones-beca"); a.append(bSi, bNo); return a; })(), estadoBeca);
+      pintarBeca(d.becaConfirmacion, d.becaConfirmadaEn);
+      caja.append(bloqueBeca);
+      if (!hayDatos) { const sec = document.getElementById("inscripcion"); if (sec) { sec.hidden = false; if (sec.tagName === "DETAILS") sec.open = true; } caja.scrollIntoView({ block: "start" }); return; }
+    }
     caja.append(el("h3", "", T.compTitulo), el("p", "", T.compHola(d.nombre)));
     const campo = (rot, ctl, ayuda) => { const c = el("div", "campo"); const l = el("label", "", rot); c.append(l, ctl); if (ayuda) c.append(el("div", "ayuda", ayuda)); return c; };
     let tit, res, apo;
