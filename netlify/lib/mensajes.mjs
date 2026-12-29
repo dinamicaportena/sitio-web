@@ -60,7 +60,7 @@ export function limpiarMensaje(c, { permitidos }) {
     destino.correos = [...new Set(validos.map((v) => v.email))].slice(0, 500);
     if (!destino.correos.length) throw new Error("Escriba al menos un correo.");
   }
-  return { asunto, cuerpo, idioma, destino, firma: c?.firma !== false };   // firma: casilla «Agregar la firma» (marcada por defecto)
+  return { asunto, cuerpo, idioma, destino, firma: c?.firma !== false, ...(tipo === "inscritos" && c?.adjuntarPrograma === true ? { adjuntarPrograma: true } : {}) };   // firma: casilla «Agregar la firma» (marcada por defecto)
 }
 
 // ---------- Destinatarios ----------
@@ -72,6 +72,16 @@ async function adjuntoAfiche(slug, nombreEv, origen) {
   const c = await contenidoEvento(slug);
   if (!c?.afiche) return [];
   return [{ nombre: `Afiche - ${nombreEv}.jpg`, tipo: "image/jpeg", url: urlAbs(c.afiche, origen) }];
+}
+// Programa en PDF («PDF del programa» en la pestaña Programa): se adjunta solo si se marcó la casilla al escribir el correo.
+// Solo se aceptan archivos PDF del propio sitio.
+export const rutaProgramaPdf = (c) => (/^\/?assets\/[\w./-]+\.pdf$/i.test(c?.programaPdf || "") && !c.programaPdf.includes("..") ? "/" + c.programaPdf.replace(/^\//, "") : "");
+async function adjuntosInscritos(m, nombreEv, origen) {
+  const lista = await adjuntoAfiche(m.destino.slug, nombreEv, origen);
+  if (!m.adjuntarPrograma) return lista;
+  const ruta = rutaProgramaPdf(await contenidoEvento(m.destino.slug));
+  if (!ruta) throw new Error("El evento no tiene un PDF del programa para adjuntar (pestaña Programa).");
+  return [{ nombre: `Programa - ${nombreEv}.pdf`, tipo: "application/pdf", url: urlAbs(ruta, origen) }, ...lista];
 }
 // Cabecera de los correos en HTML: la imagen propia para correos («Cabecera de los correos» en Identidad del evento)
 // o, si no hay, el banner de portada del evento.
@@ -214,7 +224,7 @@ export async function despacharMensaje(m, origen) {
   const ev = m.slug ? await nombreEvento(m.slug) : null;
   const banner = m.slug ? await bannerEvento(m.slug, origen) : null;
   const remitenteNombre = ev ? `${ev} · Dinámica Porteña` : "Dinámica Porteña";
-  const adjuntos = m.destino.tipo === "inscritos" ? await adjuntoAfiche(m.destino.slug, ev || await nombreEvento(m.destino.slug), origen) : [];
+  const adjuntos = m.destino.tipo === "inscritos" ? await adjuntosInscritos(m, ev || await nombreEvento(m.destino.slug), origen) : [];
   const base = { tipo: "mensaje", idioma: m.idioma, asunto: m.asunto, destinatarios: para, remitenteNombre, responderA: m.responderA || undefined, mensaje: m.id, adjuntos };
   let trabajo, copias = 0;
   if (m.destino.tipo === "lista") trabajo = await encolarEnvio({ ...base, texto: cuerpo, html: htmlDeTexto(cuerpo, { banner }) }, origen);
@@ -257,7 +267,7 @@ export async function enviarPrueba(m, a, origen) {
       cuerpo = `${linea}\n\n${cuerpo}`;
     }
   }
-  const adjuntos = m.destino.tipo === "inscritos" ? await adjuntoAfiche(m.destino.slug, ev || await nombreEvento(m.destino.slug), origen) : [];
+  const adjuntos = m.destino.tipo === "inscritos" ? await adjuntosInscritos(m, ev || await nombreEvento(m.destino.slug), origen) : [];
   const html = (m.destino.tipo === "lista" || banner) ? htmlDeTexto(cuerpo + pie, { banner }) : undefined;
   await enviar({ para: a, asunto: "[PRUEBA] " + m.asunto, texto: cuerpo + pie, html,
                  responderA: m.responderA || undefined, remitenteNombre: ev ? `${ev} · Dinámica Porteña` : "Dinámica Porteña", adjuntos });
