@@ -278,6 +278,11 @@
       });
       cont.append(dia);
     });
+    // PDF del programa (archivo del propio sitio, indicado en la pestaña Programa del panel)
+    if (/^\/?assets\/[\w./-]+\.pdf$/i.test(c.programaPdf || "") && !c.programaPdf.includes("..")) {
+      const p = el("p", "programa-pdf"), a = el("a", "btn", EN ? "Download the programme (PDF)" : "Descargar el programa (PDF)");
+      a.href = "/" + c.programaPdf.replace(/^\//, ""); a.target = "_blank"; a.rel = "noopener"; p.append(a); cont.prepend(p);
+    }
   }
 
   function participantes(c, inscritos) {
