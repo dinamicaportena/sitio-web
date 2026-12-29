@@ -237,6 +237,7 @@
   function vPrograma() {
     const dias = (D.programa = D.programa || []), v = el("div");
     v.append(el("p", { className: "nota-ayuda", textContent: "Cada día tiene bloques con hora. En una charla, elija al conferencista (se mostrará su nombre, institución y el título de su charla); el título del bloque es opcional y tiene prioridad." }));
+    v.append(campo("PDF del programa (opcional)", D, "programaPdf", { ph: "assets/eventos/…/programa.pdf", ayuda: "Dirección de un PDF del propio sitio (assets/…). La página muestra un botón para descargarlo y puede adjuntarse en los correos a los inscritos." }));
     const confs = (D.conferencistas || []).filter((c) => c.nombre);
     dias.forEach((dia, di) => {
       const bloques = (dia.bloques = dia.bloques || []);
@@ -586,7 +587,7 @@
   // ---------- correos ----------
   // A los inscritos (los envía el responsable) o a la lista de Dinámica Porteña (queda por aprobar por un administrador central).
   // grupo "seleccion": personas elegidas a mano (borrador.ids); copiaPatrocinador: CC al profesor/a patrocinador/a de cada inscripción
-  const borrador = { tipo: "inscritos", grupo: "", estados: { aprobada: true, pendiente: false, rechazada: false }, ids: [], copiaPatrocinador: false, asunto: "", cuerpo: "", idioma: "es" };
+  const borrador = { tipo: "inscritos", grupo: "", estados: { aprobada: true, pendiente: false, rechazada: false }, ids: [], copiaPatrocinador: false, adjuntarPrograma: false, asunto: "", cuerpo: "", idioma: "es" };
   const correoValido = (e) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(e);
   // Correo del patrocinador/a de una inscripción (misma regla que el servidor: normalizado, sin espacios, distinto del de la persona)
   const correoPatrocinador = (i) => { const e = String(i.patrocinador?.email || i.patrocinadorEmail || "").replace(/\s+/g, "").toLowerCase();
@@ -733,7 +734,12 @@
     const copiaPat = el("input", { type: "checkbox", checked: borrador.copiaPatrocinador });
     copiaPat.onchange = () => { borrador.copiaPatrocinador = copiaPat.checked; pintarTotal(); };
     const filaCopia = el("label", { className: "casilla" }, copiaPat, el("span", { textContent: "Copia al profesor/a patrocinador/a (si la inscripción lo indica)" }));
-    const mostrarSeleccion = () => { cajaSeleccion.classList.toggle("oculto", !esSeleccion()); filaCopia.classList.toggle("oculto", borrador.tipo !== "inscritos"); if (esSeleccion()) pintarSeleccion(); };
+    // PDF del programa (pestaña Programa): se adjunta en los correos a los inscritos
+    const hayPdf = Boolean(String(D.programaPdf || "").trim()); if (!hayPdf) borrador.adjuntarPrograma = false;
+    const adjProg = el("input", { type: "checkbox", checked: borrador.adjuntarPrograma, disabled: !hayPdf });
+    adjProg.onchange = () => { borrador.adjuntarPrograma = adjProg.checked; };
+    const filaPrograma = el("label", { className: "casilla" }, adjProg, el("span", { textContent: hayPdf ? "Adjuntar el PDF del programa" : "Adjuntar el PDF del programa (indíquelo antes en la pestaña Programa)" }));
+    const mostrarSeleccion = () => { filaPrograma.classList.toggle("oculto", borrador.tipo !== "inscritos"); cajaSeleccion.classList.toggle("oculto", !esSeleccion()); filaCopia.classList.toggle("oculto", borrador.tipo !== "inscritos"); if (esSeleccion()) pintarSeleccion(); };
     const estados = el("div", { className: "fila-casillas" }, ...[["aprobada", "Aprobadas"], ["pendiente", "Pendientes"], ["rechazada", "Rechazadas"]].map(([k, t]) => {
       const c = el("input", { type: "checkbox", checked: borrador.estados[k] }); c.onchange = () => { borrador.estados[k] = c.checked; mostrarSeleccion(); pintarTotal(); };
       return el("label", { className: "casilla" }, c, el("span", { textContent: `${t} (${n[k] || 0})` }));
@@ -771,7 +777,7 @@
       if ((borrador.asunto || borrador.cuerpo) && !confirm("Esto reemplaza el asunto y el texto escritos. ¿Continuar?")) return;
       irARecordatorio(g);
     } });
-    const cuerpoEnvio = (prueba) => ({ prueba, asunto: borrador.asunto, cuerpo: borrador.cuerpo, idioma: borrador.idioma,
+    const cuerpoEnvio = (prueba) => ({ prueba, ...(borrador.tipo === "inscritos" && borrador.adjuntarPrograma ? { adjuntarPrograma: true } : {}), asunto: borrador.asunto, cuerpo: borrador.cuerpo, idioma: borrador.idioma,
       destino: { tipo: borrador.tipo, pendiente: borrador.tipo === "inscritos" ? borrador.grupo || "" : "", estados: Object.entries(borrador.estados).filter(([, x]) => x).map(([k]) => k),
         ...(esSeleccion() ? { ids: destinatariosInsc().map((i) => i.id) } : {}), ...(borrador.tipo === "inscritos" ? { copiaPatrocinador: borrador.copiaPatrocinador } : {}) } });
     const faltaSeleccion = () => {
@@ -790,7 +796,7 @@
       enviarBtn.disabled = true;
       try {
         const m = await DP.api(API + "/mensajes", { method: "POST", body: cuerpoEnvio(false) });
-        Object.assign(borrador, { asunto: "", cuerpo: "", ids: [], copiaPatrocinador: false }); if (borrador.grupo === "seleccion") borrador.grupo = ""; await dibujarVista();
+        Object.assign(borrador, { asunto: "", cuerpo: "", ids: [], copiaPatrocinador: false, adjuntarPrograma: false }); if (borrador.grupo === "seleccion") borrador.grupo = ""; await dibujarVista();
         aviso("aviso-panel", "ok", m.estado === "por-aprobar" ? "Solicitud enviada: el correo quedó por aprobar por un administrador de Dinámica Porteña." : esComite() ? `Correo enviado a ${m.total} integrante(s), con usted en copia.` : `Correo en envío a ${m.total} destinatario(s)${m.copias ? `, ${m.copias} con copia a su patrocinador/a` : ""}.`);
       } catch (e) { enviarBtn.disabled = false; if (e.estado === 401) return sesionVencida(); aviso("aviso-panel", "error", e.message); }
     };
@@ -803,7 +809,7 @@
         el("div", { className: "acciones-seccion", style: "margin-bottom:10px" }, plantillaBtn, inscripcionBtn,
           recordatorioBtn("resumen", "Plantilla: recordar título y resumen"), inscripciones.some((i) => i.estado !== "rechazada" && pendientesDe(i).includes("aporte")) ? recordatorioBtn("aporte", "Plantilla: recordar inscripción voluntaria") : null),
         el("div", { className: "fila2" }, el("div", { className: "campo" }, el("label", { textContent: "Destinatarios" }), tipo), el("div", { className: "campo" }, el("label", { textContent: "Idioma del pie del correo" }), idioma)),
-        estados, cajaSeleccion, filaCopia, total,
+        estados, cajaSeleccion, filaCopia, filaPrograma, total,
         el("div", { className: "campo" }, el("label", { textContent: "Asunto" }), asunto),
         el("div", { className: "campo" }, el("label", { textContent: "Texto" }), cuerpo, el("div", { className: "ayuda", textContent: "Texto simple: deje una línea en blanco entre párrafos. Las direcciones web (https://…) quedan como enlaces. En los correos a inscritos, {nombre} se reemplaza por el nombre de cada persona, {patrocinador} por el nombre de su profesor/a patrocinador/a (si lo indicó) y {enlace} por su enlace personal para completar el título, el resumen o la respuesta sobre la inscripción voluntaria, o para confirmar una beca otorgada. La prueba usa como ejemplo a la primera persona de la selección." })),
         el("div", { className: "acciones-seccion" }, pruebaBtn, enviarBtn),
